@@ -1,5 +1,6 @@
 // Εξαγωγή / εισαγωγή του αρχείου σε .zip: δεδομένα (archive.json), ήχος και φύλλα συγχορδιών σε .txt.
 // Κοινό για διακομιστή και browser: το fflate και η ανάγνωση του ήχου δίνονται από έξω.
+import { sheetText } from "./lyrics-core.js";
 
 export const ARCHIVE_FORMAT = "song-chords-finder"; // σήμα του αρχείου, για να μην εισάγεται οτιδήποτε
 export const ARCHIVE_VERSION = 1;
@@ -18,6 +19,7 @@ export function songText(song) {
     .filter(Boolean);
   if (meta.length) lines.push(meta.join(" · "), "");
   if (song.strumming?.pattern) lines.push(`Πενιά: ${song.strumming.pattern}`, "");
+  if (song.lyrics?.length) lines.push("Στίχοι με συγχορδίες:", "", sheetText(song.lyrics), "");
   for (const s of song.sections || []) lines.push(`[${s.name}]${s.repeat > 1 ? ` ×${s.repeat}` : ""}`, (s.chords || []).join("  "), "");
   for (const s of song.solos || []) lines.push(`Σόλο (${s.section}): ${s.scale} · ${s.position}`, s.description, "");
   if (song.userNotes) lines.push("Οι σημειώσεις μου:", song.userNotes, "");

@@ -54,3 +54,17 @@ button:disabled { opacity:.5; cursor:not-allowed; }
 label.button { cursor:pointer; padding:.45rem .8rem; border:1px solid #444; border-radius:8px; }
 dialog.ask { background:#171a21; color:inherit; border:1px solid #333; border-radius:12px; padding:1rem 1.2rem; max-width:28rem; }
 dialog.ask::backdrop { background:rgba(0,0,0,.6); }
+.sheet-box { margin:1rem 0 1.5rem; }
+.sheet { font-size:1.15rem; line-height:1.45; padding:.5rem 0; }
+.sheet .line { padding:.1rem .4rem; border-radius:6px; }
+.sheet .line.has { padding-top:1.35em; }
+.sheet .line.gap { height:.9em; }
+.sheet .line.now { background:#2a2113; }
+.sheet .w { position:relative; display:inline-block; cursor:pointer; }
+.sheet .w:hover { text-decoration:underline dotted #8f8a80; }
+.sheet .w i, .sheet .line.only i { font-style:normal; font-weight:700; color:#f2a93b; font-family:"JetBrains Mono", ui-monospace, monospace; font-size:.9em; white-space:nowrap; }
+.sheet .w i { position:absolute; bottom:100%; left:0; }
+.sheet .w.c { min-width:calc(var(--n) * .62em + .45em); }
+.sheet .line.only i { margin-right:1.2em; }
+#sheet-text { width:100%; font:15px/1.5 "JetBrains Mono", ui-monospace, monospace; }
+dialog.ask .chords { display:flex; flex-wrap:wrap; gap:.4rem; margin:.5rem 0; }

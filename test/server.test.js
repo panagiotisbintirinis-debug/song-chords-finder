@@ -12,7 +12,10 @@ const SONG = { found: true, title: "Let It Be", artist: "The Beatles", key: "C",
 async function withServer(fn) {
   const memory = new Memory(join(mkdtempSync(join(tmpdir(), "srv-")), "m.json"));
   let searches = 0;
-  const finder = { find: async (q) => { searches++; return q.includes("τίποτα") ? { found: false, notes: "Δεν βρέθηκε" } : SONG; } };
+  const finder = {
+    find: async (q) => { searches++; return q.includes("τίποτα") ? { found: false, notes: "Δεν βρέθηκε" } : SONG; },
+    align: async (_song, lines) => ({ placements: lines.map((_, i) => ({ line: i, word: 0, chord: i % 2 ? "G" : "C" })), notes: "οκ" }),
+  };
   const server = createApp({ memory, finder }).listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
   try { await fn(base, () => searches); } finally { server.close(); }
@@ -110,5 +113,21 @@ test("αρχείο: πολλαπλή διαγραφή, εξαγωγή και ε�
     assert.deepEqual(del, { songs: 1, recordings: 1 });
     const imp = await (await fetch(`${base}/api/archive/import`, { method: "POST", headers: { "Content-Type": "application/zip" }, body: zip })).json();
     assert.deepEqual(imp, { songs: 1, recordings: 1, audio: 0 });
+  });
+});
+
+test("στίχοι: αυτόματη τοποθέτηση, χειροκίνητη αλλαγή, κρατιούνται σε νέα αναζήτηση", async () => {
+  await withServer(async (base) => {
+    const j = { "Content-Type": "application/json" };
+    const { song } = await (await fetch(`${base}/api/search?q=let%20it%20be`)).json();
+    const r = await (await fetch(`${base}/api/songs/${song.id}/align`, { method: "POST", headers: j, body: JSON.stringify({ lines: [{ text: "πρώτη γραμμή" }, { text: "δεύτερη γραμμή" }] }) })).json();
+    assert.deepEqual(r.song.lyrics.map((l) => l.chords), [[{ at: 0, chord: "C" }], [{ at: 0, chord: "G" }]]);
+    assert.equal(r.notes, "οκ");
+    const lyrics = r.song.lyrics; lyrics[0].chords.push({ at: 1, chord: "Am" });
+    const p = await (await fetch(`${base}/api/songs/${song.id}`, { method: "PATCH", headers: j, body: JSON.stringify({ lyrics }) })).json();
+    assert.equal(p.song.lyrics[0].chords[1].chord, "Am");
+    const again = await (await fetch(`${base}/api/search?q=let%20it%20be&refresh=1`)).json();
+    assert.equal(again.song.lyrics.length, 2); // νέα αναζήτηση online: οι στίχοι μένουν
+    assert.equal((await fetch(`${base}/api/songs/${song.id}/align`, { method: "POST", headers: j, body: JSON.stringify({ lines: [] }) })).status, 400);
   });
 });

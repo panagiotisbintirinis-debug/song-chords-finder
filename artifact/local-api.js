@@ -3,7 +3,7 @@
 // Φορτώνεται πριν από το app.js, ώστε το fetch να είναι ήδη έτοιμο όταν ξεκινά η εφαρμογή.
 import { MemoryCore } from "../public/memory-core.js";
 import { createApi } from "../public/api-core.js";
-import { SONG_SCHEMA, IDENTIFY_SCHEMA, buildPrompt, buildIdentifyPrompt } from "../public/song-prompts.js";
+import { SONG_SCHEMA, IDENTIFY_SCHEMA, ALIGN_SCHEMA, buildPrompt, buildIdentifyPrompt, buildAlignPrompt } from "../public/song-prompts.js";
 import * as archive from "../public/archive-core.js";
 import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
 
@@ -136,6 +136,10 @@ class ClaudeFinder {
 
   identify(heard) {
     return this.ask(buildIdentifyPrompt(heard), IDENTIFY_SCHEMA);
+  }
+
+  align(song, lines) {
+    return this.ask(buildAlignPrompt(song, lines), ALIGN_SCHEMA);
   }
 }
 

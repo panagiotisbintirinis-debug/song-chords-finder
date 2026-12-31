@@ -1,5 +1,6 @@
 // Η λογική της μνήμης χωρίς αποθήκευση: ο διακομιστής τη γράφει σε αρχείο, η έκδοση artifact στον λογαριασμό Claude.
 import { isNote, noteToMidi } from "./voice-core.js";
+import { cleanLines } from "./lyrics-core.js";
 
 const HISTORY_LIMIT = 50; // πόσες αναζητήσεις κρατά το ιστορικό
 const MAX_RECORDINGS = 100000; // πρακτικά χωρίς όριο· ο ήχος μένει σε αρχεία στον δίσκο
@@ -46,6 +47,7 @@ export class MemoryCore {
       favorite: prev.favorite || false,
       userNotes: prev.userNotes || "",
       transpose: prev.transpose || 0,
+      ...(prev.lyrics ? { lyrics: prev.lyrics } : {}),
     };
     this.data.aliases[songKey(query)] = id;
     this.data.aliases[id] = id;
@@ -57,13 +59,15 @@ export class MemoryCore {
     return this.data.songs[id] || null;
   }
 
-  /** Αλλάζει μόνο ό,τι ορίζει ο χρήστης: αγαπημένο, σημειώσεις, μεταφορά. */
-  update(id, { favorite, userNotes, transpose }) {
+  /** Αλλάζει μόνο ό,τι ορίζει ο χρήστης: αγαπημένο, σημειώσεις, μεταφορά, στίχοι με συγχορδίες. */
+  update(id, { favorite, userNotes, transpose, lyrics }) {
     const s = this.data.songs[id];
     if (!s) return null;
     if (typeof favorite === "boolean") s.favorite = favorite;
     if (typeof userNotes === "string") s.userNotes = userNotes.slice(0, 5000);
     if (Number.isInteger(transpose) && Math.abs(transpose) <= 11) s.transpose = transpose;
+    if (lyrics === null) delete s.lyrics;
+    else if (lyrics !== undefined) { const l = cleanLines(lyrics); if (l) s.lyrics = l; }
     this.save();
     return s;
   }

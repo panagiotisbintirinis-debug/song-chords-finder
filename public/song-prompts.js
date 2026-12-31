@@ -109,3 +109,39 @@ export function buildPrompt(query, prefs = {}) {
 Κανόνες: μην αντιγράφεις στίχους ούτε ολόκληρες ταμπλατούρες· δώσε συγχορδίες, ρυθμό και περιγραφή, και παράπεμψε στις πηγές για την πλήρη ταμπλατούρα.
 Γράψε συγχορδίες σε διεθνή συμβολισμό (Am, F#m7, C/E). Κείμενα στα ελληνικά. Αν δεν βρεις το τραγούδι, found=false και εξήγηση στο "notes".`;
 }
+
+// Θέσεις συγχορδιών πάνω στους στίχους που έδωσε ο χρήστης. Η απάντηση έχει μόνο αριθμούς, όχι τους στίχους.
+export const ALIGN_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["placements", "notes"],
+  properties: {
+    placements: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["line", "word", "chord"],
+        properties: { line: { type: "integer" }, word: { type: "integer" }, chord: str },
+      },
+    },
+    notes: str,
+  },
+};
+
+const MAX_ALIGN_LINES = 200; // πόσες γραμμές στέλνονται για τοποθέτηση
+
+export function buildAlignPrompt(song, lines) {
+  const numbered = lines.slice(0, MAX_ALIGN_LINES).map((l, i) => `${i}: ${l.split(/\s+/).filter(Boolean).map((w, j) => `${j}=${w}`).join(" ")}`).join("\n");
+  const sections = (song.sections || []).map((s) => `${s.name}${s.repeat > 1 ? ` ×${s.repeat}` : ""}: ${s.chords.join(" ")}`).join("\n");
+  return `Τραγούδι: «${song.title}» — ${song.artist}. Τόνος: ${song.key ?? "—"}.
+Συγχορδίες ανά μέρος (από την αναζήτηση):
+${sections || "—"}
+
+Ο χρήστης έδωσε τους στίχους του. Κάθε γραμμή έχει αριθμό και κάθε λέξη τον αύξοντα αριθμό της (0=πρώτη λέξη):
+${numbered}
+
+Βάλε τις συγχορδίες πάνω στις λέξεις όπου αλλάζει η συγχορδία, όπως σε φύλλο «συγχορδίες πάνω από στίχους», για να μπορεί να παίζει και να τραγουδά μαζί.
+Αν χρειάζεται, ψάξε στο διαδίκτυο πού αλλάζουν οι συγχορδίες σε αυτό το τραγούδι. Γράψε τις συγχορδίες στον τόνο ${song.key ?? "του τραγουδιού"}, σε διεθνή συμβολισμό.
+Επέστρεψε ΜΟΝΟ θέσεις: { line, word, chord }. Μην ξαναγράψεις τους στίχους. Στο "notes" μια σύντομη παρατήρηση στα ελληνικά (π.χ. ποια γραμμή δεν ήσουν σίγουρος).`;
+}

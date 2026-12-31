@@ -1,6 +1,7 @@
 // Οι διαδρομές /api/* χωρίς διακομιστή: η ίδια λογική για τον Express και για την έκδοση artifact.
 // handle(method, path, query, body) → { status, json }. Ο ήχος και τα .zip μένουν σε κάθε πλατφόρμα χωριστά.
 import { arrange } from "../src/music.js";
+import { applyPlacements, cleanLines, words } from "./lyrics-core.js";
 
 export const MAX_QUERY = 200; // μέγιστο μήκος αναζήτησης σε χαρακτήρες
 const MAX_IDS = 100000; // πόσα στοιχεία δέχεται μια πολλαπλή διαγραφή
@@ -69,6 +70,22 @@ export function createApi({ memory, finder, log = console.error }) {
     ["PATCH", /^\/api\/songs\/([^/]+)$/, async ([id], _q, body) => {
       const s = await memory.update(id, body || {});
       return s ? ok({ song: view(s) }) : fail(404, "Δεν υπάρχει στη μνήμη.");
+    }],
+    // Οι συγχορδίες πάνω στους στίχους του χρήστη, από το Claude. Στέλνονται μόνο οι στίχοι, επιστρέφουν θέσεις.
+    ["POST", /^\/api\/songs\/([^/]+)\/align$/, async ([id], _q, body) => {
+      const s = memory.get(id);
+      if (!s) return fail(404, "Δεν υπάρχει στη μνήμη.");
+      const lines = cleanLines(body?.lines);
+      if (!lines?.some((l) => words(l.text).length)) return fail(400, "Δεν υπάρχουν στίχοι.");
+      try {
+        const r = await finder.align(s, lines.map((l) => l.text));
+        const placed = applyPlacements(lines, r.placements);
+        const saved = await memory.update(id, { lyrics: placed });
+        return ok({ song: view(saved), notes: r.notes || "" });
+      } catch (err) {
+        log(err);
+        return fail(502, `Η τοποθέτηση απέτυχε: ${err.message}`);
+      }
     }],
     ["DELETE", /^\/api\/songs\/([^/]+)$/, async ([id]) => ok({ removed: await memory.remove(id) })],
     ["GET", /^\/api\/recordings$/, (_m, q) =>

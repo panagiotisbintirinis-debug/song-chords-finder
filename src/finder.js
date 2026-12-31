@@ -5,8 +5,8 @@ export const MODEL = process.env.SONG_MODEL || "claude-opus-5-6";
 const MAX_SEARCHES = 6; // πόσες αναζητήσεις επιτρέπονται ανά τραγούδι
 const MAX_RESUMES = 5; // πόσες φορές συνεχίζεται μια παύση (pause_turn)
 
-import { SONG_SCHEMA, IDENTIFY_SCHEMA, buildPrompt, buildIdentifyPrompt } from "../public/song-prompts.js";
-export { SONG_SCHEMA, IDENTIFY_SCHEMA, buildPrompt, buildIdentifyPrompt };
+import { SONG_SCHEMA, IDENTIFY_SCHEMA, ALIGN_SCHEMA, buildPrompt, buildIdentifyPrompt, buildAlignPrompt } from "../public/song-prompts.js";
+export { SONG_SCHEMA, IDENTIFY_SCHEMA, ALIGN_SCHEMA, buildPrompt, buildIdentifyPrompt, buildAlignPrompt };
 
 /** Βγάζει το JSON από το τελευταίο κείμενο της απάντησης. */
 export function extractJson(content) {
@@ -85,6 +85,12 @@ export class SongFinder {
   async identify(heard) {
     const { song } = await this.runWithFallback(buildIdentifyPrompt(heard), IDENTIFY_SCHEMA);
     return song;
+  }
+
+  /** Πού μπαίνουν οι συγχορδίες στους στίχους του χρήστη: { placements, notes }. */
+  async align(song, lines) {
+    const { song: r } = await this.runWithFallback(buildAlignPrompt(song, lines), ALIGN_SCHEMA);
+    return r;
   }
 
   async find(query, prefs = {}) {

@@ -5,6 +5,7 @@ import { Widget } from "./widget.js";
 import { Recorder, transcribe, captureWords } from "./recorder.js";
 import { renderPlayback, MAX_SECONDS, BEATS_PER_BAR } from "./transcribe-core.js";
 import { transposeChord, transposeKey } from "./chords-core.js";
+import { parseSheet, hasChords, transposeLines, toChordPro, sheetText, matchLine, words } from "./lyrics-core.js";
 import { noteToMidi, midiToNote, rangeOf, sungNote, suggestTranspose } from "./voice-core.js";
 import { openMic, closeSource } from "./audio-source.js";
 const $ = (s) => document.querySelector(s);
@@ -105,8 +106,12 @@ function render(song, fromMemory) {
         <span class="muted">Μικρόφωνο: ό,τι ακούγεται από τα ηχεία ή την κιθάρα σου. Καρτέλα: ο browser ρωτά ποια καρτέλα — τσέκαρε «Κοινή χρήση ήχου».</span>
       </div>
       <div><span class="now" id="now">—</span> <span class="muted" id="where"></span></div>
-      <div class="lyrics" id="lyrics"></div>
+      <div class="lyrics" id="lyrics" ${song.lyrics?.length ? "hidden" : ""}></div>
     </div>
+    <section class="sheet-box">
+      <h3>Στίχοι με συγχορδίες</h3>
+      <div id="sheet-area"></div>
+    </section>
     <h3>Ρυθμός</h3>
     <div class="section"><div class="strum">${esc(song.strumming?.pattern)}</div><p>${esc(song.strumming?.description)}</p></div>
     <h3>Συγχορδίες</h3>
@@ -127,6 +132,154 @@ function render(song, fromMemory) {
     <textarea id="notes" placeholder="π.χ. το ρεφρέν το παίζω με arpeggio"></textarea>
   `;
   bind(song);
+  drawSheet(song);
+}
+
+// ---- Στίχοι με συγχορδίες από πάνω, για να παίζεις και να τραγουδάς μαζί ----
+
+let sheetLine = 0; // η γραμμή όπου βρίσκεται το τραγούδι (από την ακρόαση)
+
+const displayFlats = (song) => transposeKey(song.key, song.arrangement.semitones).flats;
+
+function sheetHtml(lines) {
+  return lines.map((l, i) => {
+    if (l.only) return `<div class="line only" data-line="${i}">${l.chords.map((c) => `<i>${esc(c.chord)}</i>`).join("")}</div>`;
+    if (!l.text) return `<div class="line gap"></div>`;
+    return `<div class="line${l.chords.length ? " has" : ""}" data-line="${i}">${words(l.text).map((w, j) => {
+      const c = l.chords.find((x) => x.at === j);
+      return `<span class="w${c ? " c" : ""}" data-w="${j}"${c ? ` style="--n:${c.chord.length}"` : ""}>${c ? `<i>${esc(c.chord)}</i>` : ""}${esc(w)}</span>`;
+    }).join(" ")}</div>`;
+  }).join("");
+}
+
+function drawSheet(song, note = "") {
+  const area = $("#sheet-area");
+  if (!area) return;
+  const t = song.arrangement.semitones;
+  if (!song.lyrics?.length) return sheetEditor(song);
+  const view = transposeLines(song.lyrics, t, displayFlats(song));
+  area.innerHTML = `
+    <div class="sheet" id="sheet">${sheetHtml(view)}</div>
+    ${note ? `<p class="muted">${esc(note)}</p>` : ""}
+    <p class="muted">Πάτα σε μια λέξη για να βάλεις, να αλλάξεις ή να βγάλεις συγχορδία. Όταν ακούει το τραγούδι, φωτίζει τη γραμμή που τραγουδιέται.</p>
+    <div class="toolbar">
+      <button class="ghost" id="sheet-edit">✏️ Διόρθωσε ως κείμενο</button>
+      <button class="ghost" id="sheet-auto">🎯 Βάλε ξανά τις συγχορδίες αυτόματα</button>
+      <button class="ghost" id="sheet-copy">📋 Αντιγραφή</button>
+      <button class="ghost danger" id="sheet-del">Σβήσε τους στίχους</button>
+      <span class="muted" id="sheet-msg"></span>
+    </div>`;
+  $("#sheet").onclick = (e) => {
+    const w = e.target.closest(".w");
+    if (w) pickChord(song, Number(w.closest(".line").dataset.line), Number(w.dataset.w));
+  };
+  $("#sheet-edit").onclick = () => sheetEditor(song);
+  $("#sheet-auto").onclick = () => autoPlace(song, song.lyrics.filter((l) => !l.only).map((l) => l.text));
+  $("#sheet-copy").onclick = async () => {
+    try { await navigator.clipboard.writeText(`${song.title} — ${song.artist}\n\n${sheetText(view)}`); $("#sheet-msg").textContent = "Αντιγράφηκε."; }
+    catch { $("#sheet-msg").textContent = "Η αντιγραφή δεν επιτρέπεται εδώ."; }
+  };
+  $("#sheet-del").onclick = async () => {
+    if (!(await ask("Να σβηστούν οι στίχοι αυτού του τραγουδιού;"))) return;
+    await saveLyrics(song, null);
+  };
+}
+
+function sheetEditor(song, prefill = null) {
+  const t = song.arrangement.semitones;
+  const text = prefill ?? (song.lyrics?.length ? toChordPro(transposeLines(song.lyrics, t, displayFlats(song))) : "");
+  const heard = listener?.lines?.filter((l) => l.text) ?? [];
+  $("#sheet-area").innerHTML = `
+    <p class="muted">Επικόλλησε τους στίχους. Μπορεί να είναι σκέτοι, οπότε βάζω εγώ τις συγχορδίες πάνω στις λέξεις. Μπορεί να έχουν ήδη συγχορδίες, είτε πάνω από τις γραμμές είτε σε αγκύλες, όπως [Am]λέξη, και τότε τις κρατάω όπως είναι.
+      Τους στίχους πρέπει να τους δώσεις εσύ: δεν τους αντιγράφω από το διαδίκτυο, γιατί έχουν πνευματικά δικαιώματα.</p>
+    <textarea id="sheet-text" rows="14" placeholder="Γράψε ή επικόλλησε εδώ τους στίχους, μία γραμμή κάθε στίχος."></textarea>
+    <div class="toolbar">
+      <button id="sheet-save">Αποθήκευσε</button>
+      ${heard.length ? `<button class="ghost" id="sheet-heard">🎧 Πάρε τους στίχους που άκουσε (${heard.length} γραμμές)</button>` : ""}
+      ${song.lyrics?.length ? `<button class="ghost" id="sheet-cancel">Άκυρο</button>` : ""}
+      <span class="muted" id="sheet-msg"></span>
+    </div>`;
+  $("#sheet-text").value = text;
+  $("#sheet-save").onclick = async () => {
+    const lines = parseSheet($("#sheet-text").value);
+    if (!lines.some((l) => l.text)) return ($("#sheet-msg").textContent = "Γράψε πρώτα τους στίχους.");
+    if (hasChords(lines)) return saveLyrics(song, transposeLines(lines, -t, transposeKey(song.key, 0).flats));
+    autoPlace(song, lines.map((l) => l.text));
+  };
+  const h = document.querySelector("#sheet-heard");
+  if (h) h.onclick = () => saveLyrics(song, heard.map((l) => ({ text: l.text, chords: l.chord && l.chord !== "N.C." ? [{ at: 0, chord: l.chord }] : [] })));
+  const c = document.querySelector("#sheet-cancel");
+  if (c) c.onclick = () => drawSheet(song);
+}
+
+async function saveLyrics(song, lyrics) {
+  const { song: s } = await api(`/api/songs/${encodeURIComponent(song.id)}`, { method: "PATCH", body: JSON.stringify({ lyrics }) });
+  Object.assign(song, s);
+  document.querySelector("#lyrics")?.toggleAttribute("hidden", Boolean(s.lyrics?.length));
+  drawSheet(song);
+}
+
+async function autoPlace(song, texts) {
+  const msg = (m) => { const el = document.querySelector("#sheet-msg"); if (el) el.textContent = m; };
+  document.querySelectorAll("#sheet-area button").forEach((b) => { b.disabled = true; });
+  msg("Βάζω τις συγχορδίες πάνω στις λέξεις… (μπορεί να πάρει ένα-δύο λεπτά)");
+  try {
+    const r = await api(`/api/songs/${encodeURIComponent(song.id)}/align`, { method: "POST", body: JSON.stringify({ lines: texts.map((text) => ({ text })) }) });
+    Object.assign(song, r.song);
+    document.querySelector("#lyrics")?.toggleAttribute("hidden", true);
+    drawSheet(song, r.notes);
+  } catch (e) {
+    document.querySelectorAll("#sheet-area button").forEach((b) => { b.disabled = false; });
+    msg(e.message);
+  }
+}
+
+/** Μικρό παράθυρο επιλογής συγχορδίας για μία λέξη. */
+function pickChord(song, li, wi) {
+  const t = song.arrangement.semitones, flats = displayFlats(song);
+  const line = song.lyrics[li];
+  const cur = line.chords.find((c) => c.at === wi);
+  const options = [...new Set(song.arrangement.sections.flatMap((x) => x.chords))];
+  const d = document.createElement("dialog");
+  d.className = "ask";
+  d.innerHTML = `<p>Συγχορδία πάνω στο «<b></b>»</p>
+    <div class="chords">${options.map((c) => `<button class="ghost" value="${esc(c)}">${esc(c)}</button>`).join("")}</div>
+    <div class="toolbar"><input id="pick-other" placeholder="άλλη, π.χ. Dm7" maxlength="16" style="width:9rem"><button value="__other">Βάλ' την</button></div>
+    <div class="toolbar">${cur ? `<button class="ghost danger" value="__none">Βγάλε τη συγχορδία</button>` : ""}<button class="ghost" value="__cancel">Άκυρο</button></div>`;
+  d.querySelector("b").textContent = words(line.text)[wi];
+  if (cur) d.querySelector("#pick-other").value = transposeChord(cur.chord, t, flats);
+  const done = async (val) => {
+    d.close(); d.remove();
+    if (val === "__cancel" || val == null) return;
+    const lyrics = song.lyrics.map((l) => ({ ...l, chords: l.chords.filter((c) => !(l === line && c.at === wi)) }));
+    if (val !== "__none" && val.trim()) {
+      const original = transposeChord(val.trim(), -t, transposeKey(song.key, 0).flats); // αποθηκεύεται στον αρχικό τόνο
+      lyrics[li].chords = [...lyrics[li].chords, { at: wi, chord: original }].sort((a, b) => a.at - b.at);
+    }
+    await saveLyrics(song, lyrics);
+  };
+  d.addEventListener("click", (e) => {
+    const v = e.target.closest("button")?.value;
+    if (v) done(v === "__other" ? d.querySelector("#pick-other").value : v);
+  });
+  d.addEventListener("cancel", () => { d.remove(); });
+  d.querySelector("#pick-other").addEventListener("keydown", (e) => { if (e.key === "Enter") done(e.target.value); });
+  document.body.append(d);
+  d.showModal();
+}
+
+/** Από τις λέξεις που ακούστηκαν: ποια γραμμή τραγουδιέται τώρα. */
+function followSheet(song, heard) {
+  if (!song.lyrics?.length) return null;
+  const i = matchLine(song.lyrics, heard, sheetLine);
+  if (i < 0) return null;
+  sheetLine = i;
+  document.querySelectorAll("#sheet .line.now").forEach((e) => e.classList.remove("now"));
+  const el = document.querySelector(`#sheet .line[data-line="${i}"]`);
+  el?.classList.add("now");
+  el?.scrollIntoView({ block: "center", behavior: "smooth" });
+  const l = transposeLines([song.lyrics[i]], song.arrangement.semitones, displayFlats(song))[0];
+  return { chord: l.chords[0]?.chord ?? null, text: l.text };
 }
 
 function stopListening() {
@@ -141,6 +294,7 @@ async function toggleListening(song, mini = false) {
   const btn = $("#listen");
   if (listener) { stopListening(); return; }
   const a = song.arrangement;
+  sheetLine = 0;
   if (mini) {
     // Το μικρό παράθυρο ανοίγει πρώτο, όσο ισχύει ακόμα το κλικ του χρήστη.
     try { await widget.open({ title: `${song.title} — ${song.artist}`, onStop: stopListening }); }
@@ -162,6 +316,9 @@ async function toggleListening(song, mini = false) {
       widget.update({ where, next: listener?.next?.chord ?? null });
     },
     onLyrics: (lines, interim) => {
+      const last = lines[lines.length - 1]?.text ?? "";
+      const followed = followSheet(song, `${last} ${interim?.text ?? ""}`);
+      if (followed) { widget.update({ lyric: followed }); if (song.lyrics?.length) return; }
       const box = $("#lyrics");
       box.innerHTML = lines.map((l) => `<p><b>${esc(l.chord ?? "")}</b>${esc(l.text)}</p>`).join("")
         + (interim ? `<p class="interim"><b>${esc(interim.chord ?? "")}</b>${esc(interim.text)}</p>` : "");
