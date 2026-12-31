@@ -6,7 +6,7 @@ export class Recorder {
   async start({ onTick, source = "mic" } = {}) {
     this.src = await openSource(source);
     this.ctx = new AudioContext();
-    await this.ctx.audioWorklet.addModule("/recorder-worklet.js");
+    await this.ctx.audioWorklet.addModule(new URL("./recorder-worklet.js", import.meta.url));
     const input = this.ctx.createMediaStreamSource(new MediaStream([this.src.track]));
     this.node = new AudioWorkletNode(this.ctx, "collector");
     this.chunks = [];
@@ -54,7 +54,7 @@ export class Recorder {
 /** Στέλνει τον ήχο στον Worker και επιστρέφει τη γραμμένη μορφή. */
 export function transcribe(samples, sampleRate, instrument) {
   return new Promise((resolve, reject) => {
-    const w = new Worker("/transcribe-worker.js", { type: "module" });
+    const w = new Worker(new URL("./transcribe-worker.js", import.meta.url), { type: "module" });
     w.onmessage = (e) => { w.terminate(); e.data.ok ? resolve(e.data.result) : reject(new Error(e.data.error)); };
     w.onerror = (e) => { w.terminate(); reject(new Error(e.message || "Η ανάλυση απέτυχε")); };
     w.postMessage({ samples, sampleRate, instrument }, [samples.buffer]);

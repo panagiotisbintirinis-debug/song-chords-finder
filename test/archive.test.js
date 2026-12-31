@@ -11,7 +11,7 @@ const mem = () => new Memory(join(mkdtempSync(join(tmpdir(), "arc-")), "m.json")
 const SONG = { title: "Φραγκοσυριανή", artist: "Μάρκος Βαμβακάρης", key: "D", bpm: 120, time_signature: "9/8", strumming: { pattern: "D DU D", description: "" },
   sections: [{ name: "Κουπλέ", chords: ["D", "A7", "D"], repeat: 2 }], solos: [], sources: [{ title: "Α", url: "https://a.example" }] };
 
-test("εξαγωγή όλων → εισαγωγή σε άδεια μνήμη: ίδια τραγούδια, ηχογραφήσεις και ήχος", () => {
+test("εξαγωγή όλων → εισαγωγή σε άδεια μνήμη: ίδια τραγούδια, ηχογραφήσεις και ήχος", async () => {
   const a = mem();
   const s = a.put("φραγκοσυριανη", SONG);
   a.update(s.id, { userNotes: "πιο αργά" });
@@ -28,20 +28,20 @@ test("εξαγωγή όλων → εισαγωγή σε άδεια μνήμη: �
   assert.match(strFromU8(files[txt]), /πιο αργά/);
 
   const b = mem();
-  assert.deepEqual(importArchive(b, Buffer.from(zip)), { songs: 1, recordings: 1, audio: 1 });
+  assert.deepEqual(await importArchive(b, Buffer.from(zip)), { songs: 1, recordings: 1, audio: 1 });
   assert.equal(b.find("Φραγκοσυριανή Μάρκος Βαμβακάρης").userNotes, "πιο αργά");
   assert.equal(b.getRecording(r.id).songId, s.id);
   assert.equal(b.audioPath(r.id).mime, "audio/ogg");
   // δεύτερη εισαγωγή: τίποτα διπλό
-  assert.deepEqual(importArchive(b, Buffer.from(zip)), { songs: 0, recordings: 0, audio: 0 });
+  assert.deepEqual(await importArchive(b, Buffer.from(zip)), { songs: 0, recordings: 0, audio: 0 });
 });
 
-test("εξαγωγή μόνο επιλεγμένων και απόρριψη ξένου αρχείου", () => {
+test("εξαγωγή μόνο επιλεγμένων και απόρριψη ξένου αρχείου", async () => {
   const a = mem();
   a.put("x", SONG);
   const keep = a.put("y", { ...SONG, title: "Άλλο" });
   const { songs } = exportArchive(a, { songs: [keep.id] });
   assert.equal(songs, 1);
-  assert.throws(() => importArchive(a, Buffer.from("όχι zip")), /zip/);
+  await assert.rejects(importArchive(a, Buffer.from("όχι zip")), /zip/);
   assert.equal(songText({ title: "T", artist: "A", sections: [] }).split("\n")[0], "T — A");
 });

@@ -1,5 +1,6 @@
 // Η ανάλυση της ηχογράφησης τρέχει εδώ, για να μην παγώνει η σελίδα.
-import * as lib from "/vendor/musictheoryjs/index.js";
+// Οι workers δεν διαβάζουν το import map: σχετική διαδρομή (διακομιστής: /vendor, artifact: ../vendor).
+import * as lib from "../vendor/musictheoryjs/index.js";
 import { transcribeRecording } from "./transcribe-core.js";
 
 self.onmessage = (e) => {

@@ -14,6 +14,33 @@ let listener = null;
 let recorder = null;
 const widget = new Widget();
 
+// Η έκδοση artifact (index.html με data-artifact) δεν έχει κοινή χρήση καρτέλας ούτε πλωτό παράθυρο.
+const ARTIFACT = document.documentElement.dataset.artifact === "1";
+
+/** Αποθήκευση αρχείου στον υπολογιστή: στο artifact μέσω της πλατφόρμας, αλλιώς με σύνδεσμο. */
+async function saveFile(filename, blob) {
+  if (window.__saveFile) return window.__saveFile(filename, blob);
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: filename });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+/** Ερώτηση ναι/όχι μέσα στη σελίδα (το confirm() δεν επιτρέπεται στο artifact). */
+function ask(text, yes = "Ναι, σβήσ' το") {
+  return new Promise((resolve) => {
+    const d = document.createElement("dialog");
+    d.className = "ask";
+    d.innerHTML = `<p></p><div class="toolbar"><button class="danger" value="y">${esc(yes)}</button><button class="ghost" value="n">Άκυρο</button></div>`;
+    d.querySelector("p").textContent = text;
+    d.addEventListener("click", (e) => { const v = e.target.closest("button")?.value; if (v) { d.close(); d.remove(); resolve(v === "y"); } });
+    d.addEventListener("cancel", () => { d.remove(); resolve(false); });
+    document.body.append(d);
+    d.showModal();
+  });
+}
+
+const safeName = (s) => String(s).replace(/[^\p{L}\p{N} _-]+/gu, "_").trim() || "αρχείο";
+
 async function api(path, opts = {}) {
   const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
   const data = await res.json();
@@ -72,8 +99,8 @@ function render(song, fromMemory) {
     <div class="listen">
       <div class="toolbar">
         <button id="listen">🎧 Άκου το τραγούδι</button>
-        <button class="ghost" id="listen-mini">🪟 Άκου σε μικρό παράθυρο</button>
-        <label>Ήχος από <select id="source"><option value="mic">μικρόφωνο</option><option value="tab">καρτέλα (YouTube / Spotify)</option></select></label>
+        ${ARTIFACT ? "" : `<button class="ghost" id="listen-mini">🪟 Άκου σε μικρό παράθυρο</button>`}
+        <label>Ήχος από <select id="source"><option value="mic">μικρόφωνο</option>${ARTIFACT ? "" : `<option value="tab">καρτέλα (YouTube / Spotify)</option>`}</select></label>
         <label>Στίχοι σε <select id="lang"><option value="el-GR">ελληνικά</option><option value="en-US">αγγλικά</option></select></label>
         <span class="muted">Μικρόφωνο: ό,τι ακούγεται από τα ηχεία ή την κιθάρα σου. Καρτέλα: ο browser ρωτά ποια καρτέλα — τσέκαρε «Κοινή χρήση ήχου».</span>
       </div>
@@ -151,7 +178,8 @@ async function toggleListening(song, mini = false) {
 
 function bind(song) {
   $("#listen").onclick = () => toggleListening(song);
-  $("#listen-mini").onclick = () => toggleListening(song, true);
+  const mini = document.querySelector("#listen-mini");
+  if (mini) mini.onclick = () => toggleListening(song, true);
   const id = song.id, t = song.arrangement.semitones;
   const shift = async (d) => {
     const n = ((t + d + 17) % 12) - 5; // κρατά τη μεταφορά από −5 έως +6
@@ -169,7 +197,7 @@ function bind(song) {
     render(s, false); loadSidebar();
   };
   $("#del").onclick = async () => {
-    if (!confirm("Να σβηστεί από τη μνήμη;")) return;
+    if (!(await ask("Να σβηστεί από τη μνήμη;"))) return;
     await api(`/api/songs/${encodeURIComponent(id)}`, { method: "DELETE" });
     $("#result").innerHTML = `<p class="hint">Σβήστηκε.</p>`; loadSidebar();
   };
@@ -297,7 +325,7 @@ function identifyPanel() {
       <p class="muted">Βάλε να παίζει το τραγούδι (κατά προτίμηση στο σημείο που τραγουδάει). Η εφαρμογή ακούει ${IDENTIFY_SECONDS} δευτερόλεπτα,
       γράφει τις λέξεις και τις συγχορδίες και ψάχνει online ποιο είναι.</p>
       <div class="toolbar">
-        <label>Ήχος από <select id="id-source"><option value="mic">μικρόφωνο</option><option value="tab">καρτέλα (YouTube / Spotify)</option></select></label>
+        <label>Ήχος από <select id="id-source"><option value="mic">μικρόφωνο</option>${ARTIFACT ? "" : `<option value="tab">καρτέλα (YouTube / Spotify)</option>`}</select></label>
         <label>Γλώσσα <select id="id-lang"><option value="el-GR">ελληνικά</option><option value="en-US">αγγλικά</option></select></label>
         <button id="id-start">Άκου</button>
       </div>
@@ -393,9 +421,9 @@ function renderRecording(rec, prefs = null) {
       <button class="ghost" id="rec-download">⬇ Κατέβασε ως κείμενο</button>
       <button class="ghost" id="rec-delete">Σβήσε</button>
     </div>
-    ${rec.audio ? `<h3>Ο ήχος σου</h3><audio id="rec-audio" controls preload="metadata" src="/api/recordings/${encodeURIComponent(rec.id)}/audio" style="width:100%"></audio>
+    ${rec.audio ? `<h3>Ο ήχος σου</h3><audio id="rec-audio" controls preload="metadata" style="width:100%"></audio>
       ${n ? `<label class="muted"><input type="checkbox" id="rec-audio-shift"> Παίξε τον ήχο στον νέο τόνο (αλλάζει λίγο και η ταχύτητα)</label>` : ""}
-      <p><a href="/api/recordings/${encodeURIComponent(rec.id)}/audio" download>Κατέβασε τον ήχο</a></p>` : ""}
+      <p><button class="ghost" id="rec-audio-dl">⬇ Κατέβασε τον ήχο</button></p>` : ""}
     <h3>Συγχορδίες</h3>
     ${view.sheet ? `<pre class="section">${esc(view.sheet)}</pre>` : `<p class="muted">Δεν αναγνωρίστηκαν συγχορδίες.</p>`}
     <h3>Ταμπλατούρα</h3>
@@ -411,7 +439,13 @@ function renderRecording(rec, prefs = null) {
   const rv = document.querySelector("#rec-voice"); if (rv) rv.onclick = () => setT(sug.semitones);
   const rs = document.querySelector("#rec-voice-setup"); if (rs) rs.onclick = (e) => { e.preventDefault(); voicePanel(); };
   const au = document.querySelector("#rec-audio");
+  const audioBlob = () => fetch(`/api/recordings/${encodeURIComponent(rec.id)}/audio`).then((r) => (r.ok ? r.blob() : Promise.reject(new Error("Δεν βρέθηκε ο ήχος"))));
   if (au) {
+    audioBlob().then((b) => { au.src = URL.createObjectURL(b); }).catch(() => {});
+    $("#rec-audio-dl").onclick = async () => {
+      const b = await audioBlob();
+      await saveFile(`${safeName(rec.title)}.${rec.audio.mime === "audio/mp4" ? "m4a" : "webm"}`, b).catch(() => {});
+    };
     // Το Chrome δεν γράφει διάρκεια στα webm του MediaRecorder: τη βρίσκουμε μία φορά.
     au.addEventListener("loadedmetadata", () => { if (au.duration === Infinity) { au.currentTime = 1e9; au.addEventListener("timeupdate", () => { au.currentTime = 0; }, { once: true }); } }, { once: true });
     const sh = document.querySelector("#rec-audio-shift");
@@ -421,16 +455,13 @@ function renderRecording(rec, prefs = null) {
   $("#rec-play").onclick = () => play(view);
   $("#rec-pause").onclick = () => playing?.stop();
   $("#rec-delete").onclick = async () => {
-    if (!confirm("Να σβηστεί η ηχογράφηση;")) return;
+    if (!(await ask("Να σβηστεί η ηχογράφηση;"))) return;
     await api(`/api/recordings/${rec.id}`, { method: "DELETE" });
     $("#result").innerHTML = `<p class="hint">Σβήστηκε.</p>`; loadSidebar();
   };
   $("#rec-download").onclick = () => {
     const text = `${rec.title}\n${rec.bpm} BPM\n\nΣυγχορδίες\n${rec.sheet}\n\nΤαμπλατούρα\n${rec.tab}\n`;
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
-    a.download = `${rec.title.replace(/[^\p{L}\p{N} _-]+/gu, "_")}.txt`;
-    a.click();
+    saveFile(`${safeName(rec.title)}.txt`, new Blob([text], { type: "text/plain;charset=utf-8" })).catch(() => {});
   };
   const link = $("#rec-song");
   if (link) link.onclick = (e) => { e.preventDefault(); open(rec.songId); };
@@ -501,8 +532,9 @@ async function archivePanel() {
     msg("Ετοιμάζω το αρχείο…");
     const res = await fetch("/api/archive/export", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const blob = await res.blob();
-    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: /filename="([^"]+)"/.exec(res.headers.get("content-disposition") || "")?.[1] || "archive.zip" });
-    a.click(); URL.revokeObjectURL(a.href);
+    try {
+      await saveFile(/filename="([^"]+)"/.exec(res.headers.get("content-disposition") || "")?.[1] || "archive.zip", blob);
+    } catch (e) { return msg(e?.code === "declined" ? "Ακυρώθηκε." : `Δεν κατέβηκε: ${e?.message || e}`); }
     msg(`Κατέβηκε: ${res.headers.get("x-songs")} τραγούδια, ${res.headers.get("x-recordings")} ηχογραφήσεις.`);
   };
   $("#arc-export").onclick = () => { const p = picked(); if (!p.songs.length && !p.recordings.length) return msg("Τσέκαρε πρώτα κάτι."); download(p); };
@@ -510,7 +542,7 @@ async function archivePanel() {
   $("#arc-delete").onclick = async () => {
     const p = picked(), n = p.songs.length + p.recordings.length;
     if (!n) return msg("Τσέκαρε πρώτα κάτι.");
-    if (!confirm(`Να σβηστούν ${n} στοιχεία; Δεν αναιρείται — κάνε πρώτα εξαγωγή αν θέλεις αντίγραφο.`)) return;
+    if (!(await ask(`Να σβηστούν ${n} στοιχεία; Δεν αναιρείται — κάνε πρώτα εξαγωγή αν θέλεις αντίγραφο.`))) return;
     const r = await api("/api/archive/delete", { method: "POST", body: JSON.stringify(p) });
     await loadSidebar(); await archivePanel();
     msg(`Σβήστηκαν ${r.songs} τραγούδια και ${r.recordings} ηχογραφήσεις.`);
