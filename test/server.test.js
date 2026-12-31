@@ -44,3 +44,40 @@ test("λάθη εισόδου και τραγούδι που δεν βρέθηκ
     assert.equal((await fetch(`${base}/api/songs/none`)).status, 404);
   });
 });
+
+test("ηχογραφήσεις: αποθήκευση, λίστα, μετονομασία, διαγραφή", async () => {
+  await withServer(async (base) => {
+    const j = { "Content-Type": "application/json" };
+    const created = await (await fetch(`${base}/api/recordings`, { method: "POST", headers: j, body: JSON.stringify({ title: "Το ριφ μου", bpm: 100, duration: 12, chords: [{ symbol: "C", beat: 0, beats: 4 }], sheet: "| C . . . |", melody: [{ note: "E4", start: 0, duration: 1 }], tab: "e|-0-|" }) })).json();
+    const id = created.recording.id;
+    const list = await (await fetch(`${base}/api/recordings`)).json();
+    assert.equal(list.recordings.length, 1);
+    assert.equal(list.recordings[0].tab, undefined); // η λίστα είναι ελαφριά
+    await fetch(`${base}/api/recordings/${id}`, { method: "PATCH", headers: j, body: JSON.stringify({ title: "Νέο όνομα" }) });
+    const full = await (await fetch(`${base}/api/recordings/${id}`)).json();
+    assert.equal(full.recording.title, "Νέο όνομα");
+    assert.equal(full.recording.tab, "e|-0-|");
+    assert.equal((await (await fetch(`${base}/api/recordings/${id}`, { method: "DELETE" })).json()).removed, true);
+    assert.equal((await fetch(`${base}/api/recordings/${id}`)).status, 404);
+  });
+});
+
+test("αναγνώριση από ό,τι ακούστηκε → στοιχεία τραγουδιού", async () => {
+  const memory = new Memory(join(mkdtempSync(join(tmpdir(), "id-")), "m.json"));
+  const heardBy = [];
+  const finder = {
+    identify: async (h) => { heardBy.push(h); return h.lyrics.includes("let it be") ? { found: true, title: "Let It Be", artist: "The Beatles", confidence: "high", reason: "στίχοι" } : { found: false, reason: "Λίγα στοιχεία" }; },
+    find: async () => SONG,
+  };
+  const server = createApp({ memory, finder }).listen(0);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = (body) => fetch(`${base}/api/identify`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  try {
+    const ok = await (await post({ lyrics: "whisper words of wisdom let it be", chords: ["C", "G", "Am", "F"], bpm: 72.4 })).json();
+    assert.equal(ok.song.title, "Let It Be");
+    assert.equal(ok.identified.confidence, "high");
+    assert.equal(heardBy[0].bpm, 72);
+    assert.equal((await post({ lyrics: "λα λα", chords: [] })).status, 404);
+    assert.equal((await post({ lyrics: "", chords: ["C"] })).status, 400);
+  } finally { server.close(); }
+});

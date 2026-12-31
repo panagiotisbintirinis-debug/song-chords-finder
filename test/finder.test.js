@@ -48,3 +48,11 @@ test("άρνηση και σφάλματα βγαίνουν ως μήνυμα", 
   await assert.rejects(new SongFinder({ client }).find("x"), /αρνήθηκε/);
   assert.throws(() => extractJson([{ type: "text", text: "τίποτα" }]), /JSON/);
 });
+
+test("αναγνώριση: στέλνει στίχους και συγχορδίες, ζητά το σχήμα αναγνώρισης", async () => {
+  const client = fakeClient([{ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ found: true, title: "Wonderwall", artist: "Oasis", confidence: "medium", reason: "x" }) }] }]);
+  const id = await new SongFinder({ client }).identify({ lyrics: "today is gonna be the day", chords: ["Em7", "G"], bpm: 87 });
+  assert.equal(id.title, "Wonderwall");
+  assert.match(client.calls[0].messages[0].content, /today is gonna be the day/);
+  assert.deepEqual(client.calls[0].output_config.format.schema.required, ["found", "title", "artist", "confidence", "reason"]);
+});

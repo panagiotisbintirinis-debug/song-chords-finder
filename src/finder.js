@@ -71,6 +71,29 @@ export const SONG_SCHEMA = {
   },
 };
 
+export const IDENTIFY_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["found", "title", "artist", "confidence", "reason"],
+  properties: {
+    found: { type: "boolean" },
+    title: str,
+    artist: str,
+    confidence: { type: "string", enum: ["high", "medium", "low"] },
+    reason: { ...str, description: "γιατί πιστεύεις ότι είναι αυτό το τραγούδι" },
+  },
+};
+
+export function buildIdentifyPrompt({ lyrics = "", chords = [], bpm = null }) {
+  return `Η εφαρμογή άκουσε από το μικρόφωνο ένα κομμάτι τραγουδιού και θέλει να μάθει ποιο είναι.
+Λέξεις που ακούστηκαν (αναγνώριση φωνής, μπορεί να έχουν λάθη): «${lyrics.slice(0, 1000)}»
+Συγχορδίες που ακούστηκαν: ${chords.slice(0, 40).join(" ") || "—"}
+Τέμπο περίπου: ${bpm ?? "—"} BPM
+
+Ψάξε στο διαδίκτυο τις φράσεις των στίχων (και παραλλαγές τους, αφού η αναγνώριση κάνει λάθη) και βρες ποιο τραγούδι είναι.
+Αν δεν είσαι αρκετά σίγουρος, found=false. Κείμενα στα ελληνικά.`;
+}
+
 export function buildPrompt(query, prefs = {}) {
   return `Ο χρήστης ψάχνει το τραγούδι: «${query}».
 Όργανο: ${prefs.instrument || "guitar"} · επίπεδο: ${prefs.level || "intermediate"}.
@@ -117,13 +140,13 @@ export class SongFinder {
     this.client = client || new Anthropic();
   }
 
-  async request(messages, structured) {
+  async request(messages, structured, schema = SONG_SCHEMA) {
     const params = {
       model: MODEL,
       max_tokens: 16000,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
-      output_config: structured ? { effort: "medium", format: { type: "json_schema", schema: SONG_SCHEMA } } : { effort: "medium" },
+      output_config: structured ? { effort: "medium", format: { type: "json_schema", schema } } : { effort: "medium" },
       tools: [{ type: "web_search_20260318", name: "web_search", max_uses: MAX_SEARCHES }],
       messages,
     };
@@ -131,17 +154,16 @@ export class SongFinder {
   }
 
   /** Τρέχει την αναζήτηση μέχρι το τέλος (συνεχίζει τις παύσεις του εργαλείου). */
-  async run(query, prefs, structured) {
-    let prompt = buildPrompt(query, prefs);
-    if (!structured) prompt += `\n\nΑπάντησε ΜΟΝΟ με ένα αντικείμενο JSON με αυτό το σχήμα:\n${JSON.stringify(SONG_SCHEMA)}`;
+  async run(prompt, structured, schema = SONG_SCHEMA) {
+    if (!structured) prompt += `\n\nΑπάντησε ΜΟΝΟ με ένα αντικείμενο JSON με αυτό το σχήμα:\n${JSON.stringify(schema)}`;
     const messages = [{ role: "user", content: prompt }];
     const all = [];
-    let response = await this.request(messages, structured);
+    let response = await this.request(messages, structured, schema);
     all.push(...response.content);
     for (let i = 0; response.stop_reason === "pause_turn"; i++) {
       if (i >= MAX_RESUMES) throw new Error("Η αναζήτηση δεν τελείωσε");
       messages.push({ role: "assistant", content: response.content });
-      response = await this.request(messages, structured);
+      response = await this.request(messages, structured, schema);
       all.push(...response.content);
     }
     if (response.stop_reason === "refusal") throw new Error("Το μοντέλο αρνήθηκε την αναζήτηση");
@@ -149,16 +171,24 @@ export class SongFinder {
     return { song: extractJson(response.content), urls: searchedUrls(all) };
   }
 
-  async find(query, prefs = {}) {
-    let result;
+  /** Δομημένη έξοδος· αν το API δεν τη δέχεται μαζί με web search, ξαναδοκιμάζει με JSON σε κείμενο. */
+  async runWithFallback(prompt, schema) {
     try {
-      result = await this.run(query, prefs, true);
+      return await this.run(prompt, true, schema);
     } catch (err) {
-      // Αν το API δεν δέχεται δομημένη έξοδο μαζί με web search, ξαναδοκιμάζουμε με JSON σε κείμενο.
-      if (err instanceof Anthropic.BadRequestError) result = await this.run(query, prefs, false);
-      else throw err;
+      if (err instanceof Anthropic.BadRequestError) return this.run(prompt, false, schema);
+      throw err;
     }
-    const { song, urls } = result;
+  }
+
+  /** Ποιο τραγούδι είναι, από στίχους και συγχορδίες που ακούστηκαν. */
+  async identify(heard) {
+    const { song } = await this.runWithFallback(buildIdentifyPrompt(heard), IDENTIFY_SCHEMA);
+    return song;
+  }
+
+  async find(query, prefs = {}) {
+    const { song, urls } = await this.runWithFallback(buildPrompt(query, prefs), SONG_SCHEMA);
     // Κρατάμε μόνο πηγές που εμφανίστηκαν στην αναζήτηση.
     if (urls.size) song.sources = (song.sources || []).filter((s) => urls.has(s.url));
     return song;

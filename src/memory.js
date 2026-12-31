@@ -1,8 +1,9 @@
-// Μνήμη της εφαρμογής: ό,τι βρέθηκε, ιστορικό, αγαπημένα, σημειώσεις και ρυθμίσεις, σε ένα αρχείο JSON.
+// Μνήμη της εφαρμογής: ό,τι βρέθηκε, ιστορικό, αγαπημένα, σημειώσεις, ηχογραφήσεις και ρυθμίσεις, σε ένα αρχείο JSON.
 import { readFileSync, writeFileSync, mkdirSync, renameSync, existsSync } from "node:fs";
 import { dirname } from "node:path";
 
 const HISTORY_LIMIT = 50; // πόσες αναζητήσεις κρατά το ιστορικό
+const MAX_RECORDINGS = 200; // πόσες γραμμένες ηχογραφήσεις κρατά
 const DEFAULT_PREFS = { instrument: "guitar", level: "intermediate", language: "el" };
 
 /** Κλειδί τραγουδιού: πεζά, χωρίς τόνους και σημεία στίξης. */
@@ -18,7 +19,7 @@ export function songKey(query) {
 export class Memory {
   constructor(file) {
     this.file = file;
-    this.data = { songs: {}, aliases: {}, history: [], prefs: { ...DEFAULT_PREFS } };
+    this.data = { songs: {}, aliases: {}, history: [], recordings: [], prefs: { ...DEFAULT_PREFS } };
     if (existsSync(file)) {
       const loaded = JSON.parse(readFileSync(file, "utf8"));
       this.data = { ...this.data, ...loaded, prefs: { ...DEFAULT_PREFS, ...(loaded.prefs || {}) } };
@@ -77,6 +78,7 @@ export class Memory {
     delete this.data.songs[id];
     for (const [k, v] of Object.entries(this.data.aliases)) if (v === id) delete this.data.aliases[k];
     this.data.history = this.data.history.filter((h) => h.id !== id);
+    for (const r of this.data.recordings) if (r.songId === id) r.songId = null; // οι ηχογραφήσεις μένουν
     this.save();
     return true;
   }
@@ -97,6 +99,49 @@ export class Memory {
     return Object.values(this.data.songs)
       .map(({ id, title, artist, key, favorite, savedAt }) => ({ id, title, artist, key, favorite, savedAt }))
       .sort((a, b) => Number(b.favorite) - Number(a.favorite) || a.title.localeCompare(b.title));
+  }
+
+  /** Αποθηκεύει μια ηχογράφηση σε γραμμένη μορφή (όχι τον ήχο). */
+  addRecording({ title, songId, bpm, duration, chords, sheet, melody, tab }) {
+    const rec = {
+      id: `rec-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      title: String(title || "Ηχογράφηση").slice(0, 120),
+      songId: songId && this.data.songs[songId] ? songId : null,
+      createdAt: new Date().toISOString(),
+      bpm: Number(bpm) || null,
+      duration: Number(duration) || 0,
+      chords: Array.isArray(chords) ? chords.slice(0, 2000) : [],
+      sheet: String(sheet || "").slice(0, 20000),
+      melody: Array.isArray(melody) ? melody.slice(0, 5000) : [],
+      tab: String(tab || "").slice(0, 100000),
+    };
+    this.data.recordings = [rec, ...this.data.recordings].slice(0, MAX_RECORDINGS);
+    this.save();
+    return rec;
+  }
+
+  recordings(songId) {
+    const all = this.data.recordings;
+    return songId ? all.filter((r) => r.songId === songId) : all;
+  }
+
+  getRecording(id) {
+    return this.data.recordings.find((r) => r.id === id) || null;
+  }
+
+  renameRecording(id, title) {
+    const r = this.getRecording(id);
+    if (!r || typeof title !== "string") return null;
+    r.title = title.slice(0, 120);
+    this.save();
+    return r;
+  }
+
+  removeRecording(id) {
+    const n = this.data.recordings.length;
+    this.data.recordings = this.data.recordings.filter((r) => r.id !== id);
+    this.save();
+    return this.data.recordings.length < n;
   }
 
   prefs() {

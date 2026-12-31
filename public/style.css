@@ -41,3 +41,6 @@ a { color:var(--accent); }
 .lyrics p { margin:.2rem 0; }
 .lyrics b { color:var(--accent); font-family:ui-monospace, monospace; margin-right:.5rem; }
 .lyrics .interim { color:var(--muted); }
+pre.section { font:14px/1.4 ui-monospace, monospace; overflow:auto; white-space:pre; }
+#rec-title { font:inherit; font-size:1.3rem; width:100%; }
+a.chip { text-decoration:none; }

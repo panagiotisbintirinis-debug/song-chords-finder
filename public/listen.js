@@ -1,26 +1,31 @@
-// Μικρόφωνο → συγχορδία που ακούγεται → θέση στο τραγούδι· και στίχοι από την αναγνώριση φωνής του browser.
+// Μικρόφωνο ή καρτέλα → συγχορδία που ακούγεται → θέση στο τραγούδι· και στίχοι από την αναγνώριση φωνής.
 import { hearChord, Follower } from "./listen-core.js";
+import { openSource, closeSource } from "./audio-source.js";
 
 const FRAME_MS = 350; // κάθε πόσο ακούμε
 const FFT = 8192; // μέγεθος παραθύρου ήχου
 
 export class Listener {
-  constructor({ sections, chords, onChord, onPosition, onLyrics, onError, lang = "el-GR" }) {
-    Object.assign(this, { chords, onChord, onPosition, onLyrics, onError, lang });
+  constructor({ sections, chords, source = "mic", onChord, onPosition, onLyrics, onError, lang = "el-GR" }) {
+    Object.assign(this, { chords, source, onChord, onPosition, onLyrics, onError, lang });
     this.follower = new Follower(sections);
     this.current = null;
     this.lines = []; // [{ chord, text }]
   }
 
+  /** Η επόμενη συγχορδία στο τραγούδι (για το widget). */
+  get next() {
+    return this.follower.seq[this.follower.pos + 1] || null;
+  }
+
   async start() {
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-    });
+    this.src = await openSource(this.source);
+    this.src.track.addEventListener("ended", () => this.onError?.("Η κοινή χρήση ήχου σταμάτησε."));
     this.ctx = new AudioContext();
-    const src = this.ctx.createMediaStreamSource(this.stream);
+    const input = this.ctx.createMediaStreamSource(new MediaStream([this.src.track]));
     this.analyser = this.ctx.createAnalyser();
     this.analyser.fftSize = FFT;
-    src.connect(this.analyser);
+    input.connect(this.analyser);
     const buf = new Float32Array(FFT);
     this.timer = setInterval(() => {
       this.analyser.getFloatTimeDomainData(buf);
@@ -34,7 +39,7 @@ export class Listener {
     this.startSpeech();
   }
 
-  // Στίχοι: η αναγνώριση φωνής του browser (Chrome / Edge / Safari). Κάθε φράση παίρνει τη συγχορδία που ακουγόταν.
+  // Στίχοι: η αναγνώριση φωνής του browser. Κάθε φράση παίρνει τη συγχορδία που ακουγόταν.
   startSpeech() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) { this.onError?.("Ο browser δεν έχει αναγνώριση φωνής — οι στίχοι δεν θα γραφτούν (δοκίμασε Chrome ή Edge)."); return; }
@@ -56,17 +61,21 @@ export class Listener {
       this.onLyrics?.(this.lines, interim ? { chord: chordAtStart ?? this.current, text: interim } : null);
     };
     rec.onerror = (e) => { if (e.error !== "no-speech" && e.error !== "aborted") this.onError?.(`Αναγνώριση φωνής: ${e.error}`); };
-    rec.onend = () => { if (this.running) try { rec.start(); } catch { /* ξαναξεκινά μόνη της */ } };
+    const begin = () => {
+      // Με ήχο καρτέλας δίνουμε στην αναγνώριση το ίδιο κανάλι (νεότερα Chrome)· αλλιώς ακούει το μικρόφωνο.
+      try { this.source === "tab" ? rec.start(this.src.track) : rec.start(); } catch { try { rec.start(); } catch { /* τρέχει ήδη */ } }
+    };
+    rec.onend = () => { if (this.running) begin(); };
     this.rec = rec;
     this.running = true;
-    rec.start();
+    begin();
   }
 
   stop() {
     this.running = false;
     clearInterval(this.timer);
     this.rec?.stop();
-    this.stream?.getTracks().forEach((t) => t.stop());
+    closeSource(this.src);
     this.ctx?.close();
   }
 }
