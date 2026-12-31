@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Συγχορδίες τραγουδιών</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{ "imports": { "musictheoryjs": "/vendor/musictheoryjs/index.js" } }</script>
+</head>
+<body>
+<header>
+  <h1>Συγχορδίες τραγουδιών</h1>
+  <form id="search">
+    <input id="q" name="q" placeholder="π.χ. Hotel California – Eagles" maxlength="200" required autocomplete="off">
+    <button type="submit">Βρες το</button>
+  </form>
+  <div class="prefs">
+    <label>Όργανο
+      <select id="instrument">
+        <option value="guitar">Κιθάρα</option><option value="ukulele">Ουκουλέλε</option>
+        <option value="bass">Μπάσο</option><option value="mandolin">Μαντολίνο</option>
+      </select></label>
+    <label>Επίπεδο
+      <select id="level">
+        <option value="beginner">Αρχάριος</option><option value="intermediate">Μέτριος</option><option value="advanced">Προχωρημένος</option>
+      </select></label>
+  </div>
+</header>
+<main>
+  <aside>
+    <h2>Η μνήμη μου</h2>
+    <ul id="library"></ul>
+    <h2>Πρόσφατα</h2>
+    <ul id="history"></ul>
+  </aside>
+  <section id="result"><p class="hint">Γράψε ένα τραγούδι. Ό,τι βρεθεί μένει στη μνήμη και ανοίγει αμέσως την επόμενη φορά.</p></section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

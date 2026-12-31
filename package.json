@@ -1,0 +1,27 @@
+{
+  "name": "song-chords-finder",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test",
+    "start": "node src/server.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/panagiotisbintirinis-debug/song-chords-finder.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/panagiotisbintirinis-debug/song-chords-finder/issues"
+  },
+  "homepage": "https://github.com/panagiotisbintirinis-debug/song-chords-finder#readme",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "express": "^5.3.0",
+    "musictheoryjs": "^3.4.3"
+  },
+  "type": "module"
+}
