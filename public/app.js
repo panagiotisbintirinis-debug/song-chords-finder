@@ -3,7 +3,10 @@ import * as lib from "musictheoryjs";
 import { Listener } from "./listen.js";
 import { Widget } from "./widget.js";
 import { Recorder, transcribe, captureWords } from "./recorder.js";
-import { renderPlayback, MAX_SECONDS } from "./transcribe-core.js";
+import { renderPlayback, MAX_SECONDS, BEATS_PER_BAR } from "./transcribe-core.js";
+import { transposeChord, transposeKey } from "./chords-core.js";
+import { noteToMidi, midiToNote, rangeOf, sungNote, suggestTranspose } from "./voice-core.js";
+import { openMic, closeSource } from "./audio-source.js";
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 let current = null;
@@ -55,6 +58,10 @@ function render(song, fromMemory) {
       ${song.tuning ? `<span class="chip">${esc(song.tuning)}</span>` : ""}
       ${a.detectedKey && a.key && !a.detectedKey.startsWith(a.key.replace("m", "")) ? `<span class="chip">Η αρμονία δείχνει: ${esc(a.detectedKey)}</span>` : ""}
     </div>
+    ${a.voice ? (a.voice.semitones === t
+      ? `<p class="voice ok">🎤 Είσαι στον τόνο της φωνής σου${a.voice.fits ? "" : " (όσο πιο κοντά γίνεται)"}.</p>`
+      : `<p class="voice"><button class="ghost" id="voice-key">🎤 Για τη φωνή σου: τόνος ${esc(a.voice.key ?? "")} (μεταφορά ${a.voice.semitones > 0 ? "+" : ""}${a.voice.semitones})</button>${a.voice.fits ? "" : ` <span class="muted">— δεν χωρά ολόκληρο, αυτό είναι το πιο κοντινό</span>`}</p>`)
+      : song.vocal_range?.low ? `<p class="muted voice">🎤 <a href="#" id="voice-setup-link">Όρισε τη φωνή σου</a> για να σου προτείνω τόνο.</p>` : ""}
     <div class="toolbar">
       <button class="ghost" id="down">− ½ τόνος</button>
       <span>Μεταφορά: ${t > 0 ? "+" : ""}${t}</span>
@@ -152,6 +159,10 @@ function bind(song) {
     render(s, false);
   };
   $("#up").onclick = () => shift(1);
+  const vk = document.querySelector("#voice-key");
+  if (vk) vk.onclick = () => shift(song.arrangement.voice.semitones - t);
+  const vl = document.querySelector("#voice-setup-link");
+  if (vl) vl.onclick = (e) => { e.preventDefault(); voicePanel(); };
   $("#down").onclick = () => shift(-1);
   $("#fav").onclick = async () => {
     const { song: s } = await api(`/api/songs/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ favorite: !song.favorite }) });
@@ -184,7 +195,7 @@ async function startRecording() {
     </div>`;
   recorder = new Recorder();
   try {
-    await recorder.start({ onTick: (sec, full) => { $("#rec-time").textContent = fmtTime(sec); if (full) finishRecording(song); } });
+    await recorder.start({ onTick: (sec, full) => { const el = document.querySelector("#rec-time"); if (el) el.textContent = fmtTime(sec); if (full) finishRecording(song); } });
   } catch (e) {
     recorder = null;
     $("#result").innerHTML = `<p class="error">Δεν άνοιξε το μικρόφωνο: ${esc(e.message)}</p>`;
@@ -198,18 +209,81 @@ async function finishRecording(song) {
   if (!recorder) return;
   const r = recorder;
   recorder = null;
-  const { samples, sampleRate } = await r.stop();
+  const { samples, sampleRate, audio } = await r.stop();
   if (samples.length < sampleRate) { $("#result").innerHTML = `<p class="error">Πολύ σύντομη ηχογράφηση.</p>`; return; }
   $("#result").innerHTML = `<p class="hint">Γράφω αυτό που έπαιξες… (περίπου 10 δευτερόλεπτα ανά λεπτό ήχου)</p>`;
   try {
     const result = await transcribe(samples, sampleRate, $("#instrument").value);
     const title = `${song ? song.title + " — " : ""}${new Date().toLocaleString("el")}`;
-    const { recording } = await api("/api/recordings", { method: "POST", body: JSON.stringify({ ...result, title, songId: song?.id }) });
+    let { recording } = await api("/api/recordings", { method: "POST", body: JSON.stringify({ ...result, title, songId: song?.id }) });
+    if (audio?.size) {
+      const res = await fetch(`/api/recordings/${recording.id}/audio`, { method: "PUT", headers: { "Content-Type": audio.type }, body: audio });
+      if (res.ok) recording = (await res.json()).recording;
+    }
     renderRecording(recording);
     loadSidebar();
   } catch (e) {
     $("#result").innerHTML = `<p class="error">Η ανάλυση απέτυχε: ${esc(e.message)}</p>`;
   }
+}
+
+// ---- Η φωνή μου: χαμηλότερη και ψηλότερη νότα ----
+
+const VOICE_SECONDS = 3; // πόσο κρατάς τη νότα
+
+async function captureSungNote(onLevel) {
+  const src = await openMic();
+  const ctx = new AudioContext();
+  const an = ctx.createAnalyser();
+  an.fftSize = 4096;
+  ctx.createMediaStreamSource(src.stream).connect(an);
+  const buf = new Float32Array(an.fftSize), heard = [];
+  const t0 = Date.now();
+  await new Promise((resolve) => {
+    const iv = setInterval(() => {
+      an.getFloatTimeDomainData(buf);
+      const f = lib.detectPitch(buf, ctx.sampleRate);
+      if (f && f > 60 && f < 1500) { heard.push(69 + 12 * Math.log2(f / 440)); onLevel?.(midiToNote(Math.round(heard[heard.length - 1]))); }
+      if (Date.now() - t0 > VOICE_SECONDS * 1000) { clearInterval(iv); resolve(); }
+    }, 80);
+  });
+  closeSource(src);
+  await ctx.close();
+  const m = sungNote(heard);
+  return m === null ? null : midiToNote(m);
+}
+
+async function voicePanel() {
+  stopListening();
+  const prefs = await api("/api/prefs");
+  const v = { ...(prefs.voice || {}) };
+  const draw = () => {
+    $("#result").innerHTML = `<div class="listen">
+      <h2>🎤 Η φωνή μου</h2>
+      <p class="muted">Τραγούδα ένα «α» στη χαμηλότερη νότα που σου βγαίνει άνετα και κράτα τη ${VOICE_SECONDS} δευτερόλεπτα. Μετά το ίδιο στην ψηλότερη.
+      Με αυτά σου προτείνω τόνο σε κάθε τραγούδι και ηχογράφηση.</p>
+      <div class="toolbar"><button id="v-low">Χαμηλή νότα</button><span class="now" id="v-low-n">${esc(v.low ?? "—")}</span></div>
+      <div class="toolbar"><button id="v-high">Ψηλή νότα</button><span class="now" id="v-high-n">${esc(v.high ?? "—")}</span></div>
+      <div class="toolbar"><button id="v-save" ${v.low && v.high ? "" : "disabled"}>Αποθήκευσε</button><span class="muted" id="v-msg"></span></div>
+    </div>`;
+    for (const which of ["low", "high"]) {
+      $(`#v-${which}`).onclick = async () => {
+        $("#v-msg").textContent = "Τραγούδα…";
+        try {
+          const note = await captureSungNote((live) => { $(`#v-${which}-n`).textContent = live; });
+          if (!note) { $("#v-msg").textContent = "Δεν ακούστηκε νότα. Πιο κοντά στο μικρόφωνο."; return; }
+          v[which] = note; draw();
+        } catch (e) { $("#v-msg").textContent = `Δεν άνοιξε το μικρόφωνο: ${e.message}`; }
+      };
+    }
+    $("#v-save").onclick = async () => {
+      if (noteToMidi(v.low) >= noteToMidi(v.high)) { $("#v-msg").textContent = "Η χαμηλή πρέπει να είναι κάτω από την ψηλή."; return; }
+      await api("/api/prefs", { method: "PUT", body: JSON.stringify({ voice: v }) });
+      $("#v-msg").textContent = `Αποθηκεύτηκε: ${v.low}–${v.high}.`;
+      if (current) open(current.id);
+    };
+  };
+  draw();
 }
 
 // ---- Αναγνώριση: ποιο τραγούδι ακούγεται; ----
@@ -258,6 +332,12 @@ async function runIdentify() {
   }
 }
 
+async function searchRecordings(q) {
+  const { recordings } = await api(`/api/recordings?q=${encodeURIComponent(q)}`);
+  $("#recordings").innerHTML = recordings.slice(0, 100).map((r) => `<li data-rec="${esc(r.id)}">${r.audio ? "🔊" : "🎸"} ${esc(r.title)}</li>`).join("") || "<li class='muted'>Δεν βρέθηκε</li>";
+  for (const li of document.querySelectorAll("aside li[data-rec]")) li.onclick = () => openRecording(li.dataset.rec);
+}
+
 let playing = null;
 function play(rec) {
   playing?.stop();
@@ -274,8 +354,28 @@ function play(rec) {
   playing = { stop: () => { try { node.stop(); } catch { /* έχει σταματήσει */ } } };
 }
 
-function renderRecording(rec) {
+// Ηχογράφηση σε άλλον τόνο: συγχορδίες, νότες και ταμπλατούρα.
+function transposeRecording(rec, n) {
+  const flats = transposeKey(rec.chords.find((c) => c.symbol !== "N.C.")?.symbol ?? "C", n).flats;
+  const chords = rec.chords.map((c) => ({ ...c, symbol: transposeChord(c.symbol, n, flats) }));
+  const sheet = rec.sheet.split(/(\s+)/).map((tok) => (/^[A-G]/.test(tok) ? transposeChord(tok, n, flats) : tok)).join("");
+  const melody = rec.melody.map((m) => ({ ...m, note: midiToNote(noteToMidi(m.note) + n) }));
+  let tab = rec.tab;
+  if (n && melody.length) {
+    try {
+      tab = lib.renderTab(lib.tabFingering(melody.map((m) => ({ pitch: m.note, start: m.start, duration: m.duration })), { instrument: $("#instrument").value, maxFret: 15 }), { meter: `${BEATS_PER_BAR}/4` });
+    } catch { tab = ""; }
+  }
+  return { ...rec, chords, sheet, melody, tab };
+}
+
+function renderRecording(rec, prefs = null) {
+  if (!prefs) { api("/api/prefs").then((p) => renderRecording(rec, p)); return; }
   stopListening();
+  const n = rec.transpose || 0;
+  const view = transposeRecording(rec, n);
+  const range = rangeOf(rec.melody.map((m) => m.note));
+  const sug = range && prefs.voice ? suggestTranspose(range, prefs.voice) : null;
   $("#result").innerHTML = `
     <h2><input id="rec-title" value="${esc(rec.title)}" aria-label="Τίτλος"></h2>
     <div class="meta">
@@ -284,17 +384,41 @@ function renderRecording(rec) {
       ${rec.songId ? `<a class="chip" href="#" id="rec-song">Πήγαινε στο τραγούδι</a>` : ""}
     </div>
     <div class="toolbar">
+      <button class="ghost" id="rec-down">− ½ τόνος</button><span>Μεταφορά: ${n > 0 ? "+" : ""}${n}</span><button class="ghost" id="rec-up">+ ½ τόνος</button>
+      ${sug ? (sug.semitones === n ? `<span class="voice ok">🎤 Στον τόνο της φωνής σου</span>` : `<button class="ghost" id="rec-voice">🎤 Για τη φωνή σου: ${sug.semitones > 0 ? "+" : ""}${sug.semitones}</button>`)
+        : prefs.voice ? "" : `<a href="#" id="rec-voice-setup">🎤 Όρισε τη φωνή σου</a>`}
+    </div>
+    <div class="toolbar">
       <button id="rec-play">▶ Άκου τι γράφτηκε</button><button class="ghost" id="rec-pause">⏹</button>
       <button class="ghost" id="rec-download">⬇ Κατέβασε ως κείμενο</button>
       <button class="ghost" id="rec-delete">Σβήσε</button>
     </div>
+    ${rec.audio ? `<h3>Ο ήχος σου</h3><audio id="rec-audio" controls preload="metadata" src="/api/recordings/${encodeURIComponent(rec.id)}/audio" style="width:100%"></audio>
+      ${n ? `<label class="muted"><input type="checkbox" id="rec-audio-shift"> Παίξε τον ήχο στον νέο τόνο (αλλάζει λίγο και η ταχύτητα)</label>` : ""}
+      <p><a href="/api/recordings/${encodeURIComponent(rec.id)}/audio" download>Κατέβασε τον ήχο</a></p>` : ""}
     <h3>Συγχορδίες</h3>
-    ${rec.sheet ? `<pre class="section">${esc(rec.sheet)}</pre>` : `<p class="muted">Δεν αναγνωρίστηκαν συγχορδίες.</p>`}
+    ${view.sheet ? `<pre class="section">${esc(view.sheet)}</pre>` : `<p class="muted">Δεν αναγνωρίστηκαν συγχορδίες.</p>`}
     <h3>Ταμπλατούρα</h3>
-    ${rec.tab ? `<pre class="section">${esc(rec.tab)}</pre>` : `<p class="muted">Δεν αναγνωρίστηκε μελωδία.</p>`}
-    ${rec.melody.length ? `<h3>Νότες</h3><p class="muted">${rec.melody.map((n) => esc(n.note)).join(" ")}</p>` : ""}`;
+    ${view.tab ? `<pre class="section">${esc(view.tab)}</pre>` : `<p class="muted">Δεν αναγνωρίστηκε μελωδία.</p>`}
+    ${view.melody.length ? `<h3>Νότες</h3><p class="muted">${view.melody.map((m) => esc(m.note)).join(" ")}${range ? ` · έκταση ${esc(range.low)}–${esc(range.high)}` : ""}</p>` : ""}`;
+  const setT = async (k) => {
+    const v = ((k + 17) % 12) - 5;
+    const { recording } = await api(`/api/recordings/${rec.id}`, { method: "PATCH", body: JSON.stringify({ transpose: v }) });
+    renderRecording(recording, prefs);
+  };
+  $("#rec-up").onclick = () => setT(n + 1);
+  $("#rec-down").onclick = () => setT(n - 1);
+  const rv = document.querySelector("#rec-voice"); if (rv) rv.onclick = () => setT(sug.semitones);
+  const rs = document.querySelector("#rec-voice-setup"); if (rs) rs.onclick = (e) => { e.preventDefault(); voicePanel(); };
+  const au = document.querySelector("#rec-audio");
+  if (au) {
+    // Το Chrome δεν γράφει διάρκεια στα webm του MediaRecorder: τη βρίσκουμε μία φορά.
+    au.addEventListener("loadedmetadata", () => { if (au.duration === Infinity) { au.currentTime = 1e9; au.addEventListener("timeupdate", () => { au.currentTime = 0; }, { once: true }); } }, { once: true });
+    const sh = document.querySelector("#rec-audio-shift");
+    if (sh) sh.onchange = () => { au.preservesPitch = !sh.checked; au.playbackRate = sh.checked ? 2 ** (n / 12) : 1; };
+  }
   $("#rec-title").onchange = async (e) => { await api(`/api/recordings/${rec.id}`, { method: "PATCH", body: JSON.stringify({ title: e.target.value }) }); loadSidebar(); };
-  $("#rec-play").onclick = () => play(rec);
+  $("#rec-play").onclick = () => play(view);
   $("#rec-pause").onclick = () => playing?.stop();
   $("#rec-delete").onclick = async () => {
     if (!confirm("Να σβηστεί η ηχογράφηση;")) return;
@@ -333,9 +457,78 @@ async function open(id) {
   render(song, true);
 }
 
+// ---- Το αρχείο μου: όλα τα τραγούδια και οι ηχογραφήσεις, επιλογή, διαγραφή, εξαγωγή ----
+
+async function archivePanel() {
+  stopListening();
+  const [{ library }, { recordings }] = await Promise.all([api("/api/songs"), api("/api/recordings")]);
+  const fmtBytes = (b) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
+  const row = (kind, id, title, sub) =>
+    `<tr data-kind="${kind}" data-id="${esc(id)}" data-search="${esc(`${title} ${sub}`.toLowerCase())}">
+      <td><input type="checkbox" class="pick" aria-label="Επιλογή: ${esc(title)}"></td>
+      <td><a href="#" class="open">${esc(title)}</a></td><td class="muted">${esc(sub)}</td></tr>`;
+  $("#result").innerHTML = `<div class="archive">
+    <h2>📚 Το αρχείο μου</h2>
+    <p class="muted">${library.length} τραγούδια · ${recordings.length} ηχογραφήσεις. Τσέκαρε όσα θέλεις για εξαγωγή ή διαγραφή.
+      Η εξαγωγή φτιάχνει ένα .zip για τον υπολογιστή σου: φύλλα συγχορδιών σε κείμενο, τον ήχο των ηχογραφήσεων και ένα αρχείο που ξαναφορτώνεται εδώ.</p>
+    <div class="toolbar">
+      <input id="arc-q" type="search" placeholder="Αναζήτηση στο αρχείο…" aria-label="Αναζήτηση στο αρχείο">
+      <label><input type="checkbox" id="arc-all"> Όλα όσα φαίνονται</label>
+    </div>
+    <div class="toolbar">
+      <button id="arc-export">⬇ Εξαγωγή επιλεγμένων</button>
+      <button class="ghost" id="arc-export-all">⬇ Εξαγωγή όλου του αρχείου</button>
+      <button class="ghost danger" id="arc-delete">🗑 Διαγραφή επιλεγμένων</button>
+      <label class="ghost button">⬆ Εισαγωγή .zip<input type="file" id="arc-import" accept=".zip,application/zip" hidden></label>
+      <span class="muted" id="arc-msg"></span>
+    </div>
+    <h3>Τραγούδια</h3>
+    <table><tbody>${library.map((s) => row("song", s.id, `${s.favorite ? "★ " : ""}${s.title}`, s.artist)).join("") || "<tr><td class='muted'>Κανένα ακόμα</td></tr>"}</tbody></table>
+    <h3>Ηχογραφήσεις</h3>
+    <table><tbody>${recordings.map((r) => row("rec", r.id, `${r.audio ? "🔊" : "🎸"} ${r.title}`, `${r.bpm ?? "?"} BPM${r.audio ? ` · ήχος ${fmtBytes(r.audio.bytes)}` : ""}`)).join("") || "<tr><td class='muted'>Καμία ακόμα</td></tr>"}</tbody></table>
+  </div>`;
+  const rows = () => [...document.querySelectorAll(".archive tr[data-id]")];
+  const picked = () => {
+    const out = { songs: [], recordings: [] };
+    for (const tr of rows()) if (tr.querySelector(".pick").checked) out[tr.dataset.kind === "song" ? "songs" : "recordings"].push(tr.dataset.id);
+    return out;
+  };
+  const msg = (m) => { $("#arc-msg").textContent = m; };
+  for (const tr of rows()) tr.querySelector(".open").onclick = (e) => { e.preventDefault(); tr.dataset.kind === "song" ? open(tr.dataset.id) : openRecording(tr.dataset.id); };
+  $("#arc-q").oninput = (e) => { const q = e.target.value.trim().toLowerCase(); for (const tr of rows()) tr.hidden = q && !tr.dataset.search.includes(q); };
+  $("#arc-all").onchange = (e) => { for (const tr of rows()) if (!tr.hidden) tr.querySelector(".pick").checked = e.target.checked; };
+  const download = async (body) => {
+    msg("Ετοιμάζω το αρχείο…");
+    const res = await fetch("/api/archive/export", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const blob = await res.blob();
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: /filename="([^"]+)"/.exec(res.headers.get("content-disposition") || "")?.[1] || "archive.zip" });
+    a.click(); URL.revokeObjectURL(a.href);
+    msg(`Κατέβηκε: ${res.headers.get("x-songs")} τραγούδια, ${res.headers.get("x-recordings")} ηχογραφήσεις.`);
+  };
+  $("#arc-export").onclick = () => { const p = picked(); if (!p.songs.length && !p.recordings.length) return msg("Τσέκαρε πρώτα κάτι."); download(p); };
+  $("#arc-export-all").onclick = () => download({});
+  $("#arc-delete").onclick = async () => {
+    const p = picked(), n = p.songs.length + p.recordings.length;
+    if (!n) return msg("Τσέκαρε πρώτα κάτι.");
+    if (!confirm(`Να σβηστούν ${n} στοιχεία; Δεν αναιρείται — κάνε πρώτα εξαγωγή αν θέλεις αντίγραφο.`)) return;
+    const r = await api("/api/archive/delete", { method: "POST", body: JSON.stringify(p) });
+    await loadSidebar(); await archivePanel();
+    msg(`Σβήστηκαν ${r.songs} τραγούδια και ${r.recordings} ηχογραφήσεις.`);
+  };
+  $("#arc-import").onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    msg("Φορτώνω…");
+    const res = await fetch("/api/archive/import", { method: "POST", headers: { "Content-Type": "application/zip" }, body: f });
+    const r = await res.json();
+    if (!res.ok) return msg(r.error);
+    await loadSidebar(); await archivePanel();
+    msg(`Μπήκαν ${r.songs} τραγούδια και ${r.recordings} ηχογραφήσεις (${r.audio} με ήχο). Όσα υπήρχαν ήδη δεν διπλασιάστηκαν.`);
+  };
+}
+
 async function loadSidebar() {
   const [{ library, history }, { recordings }] = await Promise.all([api("/api/songs"), api("/api/recordings")]);
-  $("#recordings").innerHTML = recordings.map((r) => `<li data-rec="${esc(r.id)}">🎸 ${esc(r.title)}</li>`).join("") || "<li class='muted'>Καμία ακόμα</li>";
+  $("#recordings").innerHTML = recordings.slice(0, 30).map((r) => `<li data-rec="${esc(r.id)}">${r.audio ? "🔊" : "🎸"} ${esc(r.title)}</li>`).join("") || "<li class='muted'>Καμία ακόμα</li>";
   for (const li of document.querySelectorAll("aside li[data-rec]")) li.onclick = () => openRecording(li.dataset.rec);
   $("#library").innerHTML = library.map((s) => `<li data-id="${esc(s.id)}">${s.favorite ? "★ " : ""}${esc(s.title)} <span class="muted">${esc(s.artist)}</span></li>`).join("") || "<li class='muted'>Άδεια ακόμα</li>";
   $("#history").innerHTML = history.slice(0, 10).map((h) => `<li data-id="${esc(h.id)}">${esc(h.query)}</li>`).join("") || "<li class='muted'>—</li>";
@@ -353,6 +546,9 @@ async function loadPrefs() {
 }
 
 $("#record").onclick = startRecording;
+$("#rec-search").oninput = (e) => searchRecordings(e.target.value.trim());
 $("#identify").onclick = identifyPanel;
+$("#voice").onclick = voicePanel;
+$("#archive").onclick = archivePanel;
 $("#search").onsubmit = (e) => { e.preventDefault(); search($("#q").value.trim()); };
 loadPrefs(); loadSidebar();

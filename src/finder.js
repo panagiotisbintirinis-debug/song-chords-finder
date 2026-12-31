@@ -11,12 +11,19 @@ const strOrNull = { type: ["string", "null"] };
 export const SONG_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["found", "title", "artist", "key", "bpm", "time_signature", "capo", "tuning", "strumming", "sections", "solos", "sources", "notes"],
+  required: ["found", "title", "artist", "key", "vocal_range", "bpm", "time_signature", "capo", "tuning", "strumming", "sections", "solos", "sources", "notes"],
   properties: {
     found: { type: "boolean", description: "false αν δεν βρέθηκε αξιόπιστα το τραγούδι" },
     title: str,
     artist: str,
     key: { ...strOrNull, description: 'τόνος, π.χ. "G" ή "Em"' },
+    vocal_range: {
+      type: "object",
+      additionalProperties: false,
+      required: ["low", "high"],
+      description: 'έκταση της φωνής στην αρχική εκτέλεση, π.χ. low "B2", high "E4" (null αν δεν βρεθεί)',
+      properties: { low: strOrNull, high: strOrNull },
+    },
     bpm: { type: ["integer", "null"] },
     time_signature: { ...strOrNull, description: 'π.χ. "4/4", "6/8", "9/8"' },
     capo: { type: ["integer", "null"] },
@@ -99,7 +106,7 @@ export function buildPrompt(query, prefs = {}) {
 Όργανο: ${prefs.instrument || "guitar"} · επίπεδο: ${prefs.level || "intermediate"}.
 
 1. Ψάξε στο διαδίκτυο και βρες ποιο τραγούδι εννοεί (τίτλος, καλλιτέχνης).
-2. Βρες τόνο, BPM, μέτρο, κούρδισμα, κάποτο και τις συγχορδίες ανά μέρος του τραγουδιού. Σύγκρινε τουλάχιστον δύο πηγές· αν διαφωνούν, γράψ' το στο "notes".
+2. Βρες τόνο, έκταση της φωνής (χαμηλότερη και ψηλότερη νότα της μελωδίας, π.χ. B2–E4), BPM, μέτρο, κούρδισμα, κάποτο και τις συγχορδίες ανά μέρος του τραγουδιού. Σύγκρινε τουλάχιστον δύο πηγές· αν διαφωνούν, γράψ' το στο "notes".
 3. Περιέγραψε τον ρυθμό με μοτίβο πενιάς.
 4. Για κάθε σόλο: κλίμακα, θέση στην ταστιέρα, τεχνικές και μια σύντομη περιγραφή με δικά σου λόγια.
 5. Στο "sources" βάλε τις σελίδες που χρησιμοποίησες (πραγματικά URL από την αναζήτηση).

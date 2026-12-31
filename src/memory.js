@@ -1,9 +1,10 @@
 // Μνήμη της εφαρμογής: ό,τι βρέθηκε, ιστορικό, αγαπημένα, σημειώσεις, ηχογραφήσεις και ρυθμίσεις, σε ένα αρχείο JSON.
-import { readFileSync, writeFileSync, mkdirSync, renameSync, existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync, writeFileSync, mkdirSync, renameSync, existsSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { isNote, noteToMidi } from "../public/voice-core.js";
 
 const HISTORY_LIMIT = 50; // πόσες αναζητήσεις κρατά το ιστορικό
-const MAX_RECORDINGS = 200; // πόσες γραμμένες ηχογραφήσεις κρατά
+const MAX_RECORDINGS = 100000; // πρακτικά χωρίς όριο· ο ήχος μένει σε αρχεία στον δίσκο
 const DEFAULT_PREFS = { instrument: "guitar", level: "intermediate", language: "el" };
 
 /** Κλειδί τραγουδιού: πεζά, χωρίς τόνους και σημεία στίξης. */
@@ -19,6 +20,7 @@ export function songKey(query) {
 export class Memory {
   constructor(file) {
     this.file = file;
+    this.audioDir = join(dirname(file), "audio");
     this.data = { songs: {}, aliases: {}, history: [], recordings: [], prefs: { ...DEFAULT_PREFS } };
     if (existsSync(file)) {
       const loaded = JSON.parse(readFileSync(file, "utf8"));
@@ -120,28 +122,78 @@ export class Memory {
     return rec;
   }
 
-  recordings(songId) {
-    const all = this.data.recordings;
-    return songId ? all.filter((r) => r.songId === songId) : all;
+  /** Λίστα ηχογραφήσεων, προαιρετικά ενός τραγουδιού ή με αναζήτηση στον τίτλο. */
+  recordings(songId, query) {
+    let all = this.data.recordings;
+    if (songId) all = all.filter((r) => r.songId === songId);
+    if (query) {
+      const q = songKey(query);
+      all = all.filter((r) => songKey(r.title).includes(q));
+    }
+    return all;
+  }
+
+  /** Αποθηκεύει τον ήχο μιας ηχογράφησης (webm/ogg/wav) σε αρχείο. */
+  saveAudio(id, buffer, mime) {
+    const r = this.getRecording(id);
+    if (!r) return null;
+    const ext = { "audio/webm": "webm", "audio/ogg": "ogg", "audio/wav": "wav", "audio/mp4": "m4a" }[mime];
+    if (!ext) return null;
+    mkdirSync(this.audioDir, { recursive: true });
+    const name = `${id}.${ext}`;
+    writeFileSync(join(this.audioDir, name), buffer);
+    r.audio = { file: name, mime, bytes: buffer.length };
+    this.save();
+    return r;
+  }
+
+  audioPath(id) {
+    const r = this.getRecording(id);
+    return r?.audio ? { path: join(this.audioDir, r.audio.file), mime: r.audio.mime } : null;
   }
 
   getRecording(id) {
     return this.data.recordings.find((r) => r.id === id) || null;
   }
 
-  renameRecording(id, title) {
+  /** Αλλάζει τίτλο και/ή μεταφορά τόνου μιας ηχογράφησης. */
+  updateRecording(id, { title, transpose }) {
     const r = this.getRecording(id);
-    if (!r || typeof title !== "string") return null;
-    r.title = title.slice(0, 120);
+    if (!r) return null;
+    if (typeof title === "string") r.title = title.slice(0, 120);
+    if (Number.isInteger(transpose) && Math.abs(transpose) <= 11) r.transpose = transpose;
     this.save();
     return r;
   }
 
   removeRecording(id) {
+    const a = this.audioPath(id);
+    if (a) rmSync(a.path, { force: true });
     const n = this.data.recordings.length;
     this.data.recordings = this.data.recordings.filter((r) => r.id !== id);
     this.save();
     return this.data.recordings.length < n;
+  }
+
+  /** Εισαγωγή τραγουδιού από αρχείο· false αν υπάρχει ήδη ή δεν είναι έγκυρο. */
+  importSong(song) {
+    if (!song || typeof song.title !== "string" || typeof song.artist !== "string") return false;
+    const id = songKey(`${song.title} ${song.artist}`);
+    if (this.data.songs[id]) return false;
+    this.data.songs[id] = { ...song, id };
+    this.data.aliases[id] = id;
+    this.save();
+    return true;
+  }
+
+  /** Εισαγωγή ηχογράφησης από αρχείο· false αν υπάρχει ήδη ή δεν είναι έγκυρη. */
+  importRecording(rec) {
+    if (!rec || typeof rec.id !== "string" || !/^rec-[\w-]+$/.test(rec.id) || this.getRecording(rec.id)) return false;
+    const { audio, ...rest } = rec; // ο ήχος γράφεται μόνο αν έρθει το αρχείο του
+    this.data.recordings.push({ ...rest, songId: rest.songId && this.data.songs[rest.songId] ? rest.songId : null });
+    this.data.recordings.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    this.save();
+    return true;
   }
 
   prefs() {
@@ -151,6 +203,10 @@ export class Memory {
   setPrefs(p) {
     const allowed = { instrument: ["guitar", "ukulele", "bass", "mandolin"], level: ["beginner", "intermediate", "advanced"] };
     for (const [k, vals] of Object.entries(allowed)) if (vals.includes(p?.[k])) this.data.prefs[k] = p[k];
+    // Η έκταση της φωνής: δύο νότες, η χαμηλή κάτω από την ψηλή.
+    const v = p?.voice;
+    if (v === null) delete this.data.prefs.voice;
+    else if (v && isNote(v.low) && isNote(v.high) && noteToMidi(v.low) < noteToMidi(v.high)) this.data.prefs.voice = { low: v.low, high: v.high };
     this.save();
     return this.data.prefs;
   }

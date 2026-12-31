@@ -5,6 +5,7 @@ import { join, dirname } from "node:path";
 import { Memory } from "./memory.js";
 import { SongFinder } from "./finder.js";
 import { arrange } from "./music.js";
+import { exportArchive, importArchive } from "./archive.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_QUERY = 200; // μέγιστο μήκος αναζήτησης σε χαρακτήρες
@@ -18,7 +19,8 @@ export function createApp({ memory, finder }) {
 
   const view = (song, semitones) => {
     const t = Number.isInteger(semitones) ? semitones : song.transpose || 0;
-    return { ...song, arrangement: arrange(song, t, memory.prefs().instrument) };
+    const prefs = memory.prefs();
+    return { ...song, arrangement: arrange(song, t, prefs.instrument, prefs.voice) };
   };
 
   // Από τη μνήμη, αλλιώς αναζήτηση online. Επιστρέφει { status, body }.
@@ -83,17 +85,56 @@ export function createApp({ memory, finder }) {
 
   app.delete("/api/songs/:id", (req, res) => res.json({ removed: memory.remove(req.params.id) }));
 
-  app.get("/api/recordings", (req, res) => res.json({ recordings: memory.recordings(req.query.song).map(({ melody, tab, ...r }) => r) }));
+  app.get("/api/recordings", (req, res) =>
+    res.json({ recordings: memory.recordings(req.query.song, req.query.q).map(({ melody, tab, ...r }) => r) }));
+  // Ο ήχος της ηχογράφησης (έως 100 MB ανά αρχείο).
+  app.put("/api/recordings/:id/audio", express.raw({ type: "audio/*", limit: "100mb" }), (req, res) => {
+    const mime = String(req.headers["content-type"] || "").split(";")[0];
+    if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: "Δεν ήρθε ήχος." });
+    const r = memory.saveAudio(req.params.id, req.body, mime);
+    return r ? res.json({ recording: r }) : res.status(400).json({ error: "Άγνωστη ηχογράφηση ή μορφή ήχου." });
+  });
+  app.get("/api/recordings/:id/audio", (req, res) => {
+    const a = memory.audioPath(req.params.id);
+    if (!a) return res.status(404).json({ error: "Δεν υπάρχει ήχος." });
+    res.type(a.mime).sendFile(a.path);
+  });
   app.post("/api/recordings", (req, res) => res.status(201).json({ recording: memory.addRecording(req.body || {}) }));
   app.get("/api/recordings/:id", (req, res) => {
     const r = memory.getRecording(req.params.id);
     return r ? res.json({ recording: r }) : res.status(404).json({ error: "Δεν υπάρχει αυτή η ηχογράφηση." });
   });
   app.patch("/api/recordings/:id", (req, res) => {
-    const r = memory.renameRecording(req.params.id, req.body?.title);
+    const r = memory.updateRecording(req.params.id, req.body || {});
     return r ? res.json({ recording: r }) : res.status(404).json({ error: "Δεν υπάρχει αυτή η ηχογράφηση." });
   });
   app.delete("/api/recordings/:id", (req, res) => res.json({ removed: memory.removeRecording(req.params.id) }));
+
+  // ---- Αρχείο: πολλαπλή διαγραφή, εξαγωγή και εισαγωγή .zip ----
+  const ids = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(0, 100000) : []);
+
+  app.post("/api/archive/delete", (req, res) => {
+    let songs = 0, recordings = 0;
+    for (const id of ids(req.body?.songs)) if (memory.remove(id)) songs++;
+    for (const id of ids(req.body?.recordings)) if (memory.removeRecording(id)) recordings++;
+    res.json({ songs, recordings });
+  });
+
+  app.post("/api/archive/export", (req, res) => {
+    const { zip, songs, recordings } = exportArchive(memory, { songs: ids(req.body?.songs), recordings: ids(req.body?.recordings) });
+    const name = `songs-archive-${new Date().toISOString().slice(0, 10)}.zip`;
+    res.set({ "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="${name}"`, "X-Songs": songs, "X-Recordings": recordings });
+    res.send(Buffer.from(zip));
+  });
+
+  app.post("/api/archive/import", express.raw({ type: ["application/zip", "application/x-zip-compressed", "application/octet-stream"], limit: "2gb" }), (req, res) => {
+    if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: "Δεν ήρθε αρχείο." });
+    try {
+      res.json(importArchive(memory, req.body));
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
 
   app.get("/api/prefs", (_req, res) => res.json(memory.prefs()));
   app.put("/api/prefs", (req, res) => res.json(memory.setPrefs(req.body)));

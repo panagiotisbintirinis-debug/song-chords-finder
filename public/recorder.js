@@ -19,12 +19,27 @@ export class Recorder {
       onTick?.(this.length / this.ctx.sampleRate, this.length >= max);
     };
     input.connect(this.node);
+    // Ο ήχος κρατιέται και συμπιεσμένος (Opus), για να αποθηκευτεί με την ηχογράφηση.
+    this.encoded = [];
+    const mime = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"].find((m) => window.MediaRecorder?.isTypeSupported?.(m));
+    if (mime) {
+      this.media = new MediaRecorder(new MediaStream([this.src.track]), { mimeType: mime });
+      this.media.ondataavailable = (e) => e.data.size && this.encoded.push(e.data);
+      this.media.start(1000);
+    }
     this.started = Date.now();
   }
 
-  /** Σταματά και επιστρέφει { samples, sampleRate }. */
+  /** Σταματά και επιστρέφει { samples, sampleRate, audio } (audio: Blob ή null). */
   async stop() {
     this.node?.disconnect();
+    let audio = null;
+    if (this.media && this.media.state !== "inactive") {
+      const done = new Promise((r) => { this.media.onstop = r; });
+      this.media.stop();
+      await done;
+      audio = new Blob(this.encoded, { type: this.media.mimeType.split(";")[0] });
+    }
     closeSource(this.src);
     const sampleRate = this.ctx.sampleRate;
     await this.ctx.close();
@@ -32,7 +47,7 @@ export class Recorder {
     let at = 0;
     for (const c of this.chunks) { samples.set(c, at); at += c.length; }
     this.chunks = [];
-    return { samples, sampleRate };
+    return { samples, sampleRate, audio };
   }
 }
 

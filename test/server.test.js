@@ -81,3 +81,34 @@ test("αναγνώριση από ό,τι ακούστηκε → στοιχεί�
     assert.equal((await post({ lyrics: "", chords: ["C"] })).status, 400);
   } finally { server.close(); }
 });
+
+test("ο ήχος της ηχογράφησης αποθηκεύεται, σερβίρεται και σβήνεται", async () => {
+  await withServer(async (base) => {
+    const { recording } = await (await fetch(`${base}/api/recordings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "Μπλουζ σε Λα", bpm: 90, chords: [], melody: [] }) })).json();
+    const bytes = Buffer.from("OggS-fake-audio-bytes");
+    const put = await fetch(`${base}/api/recordings/${recording.id}/audio`, { method: "PUT", headers: { "Content-Type": "audio/ogg" }, body: bytes });
+    assert.equal((await put.json()).recording.audio.bytes, bytes.length);
+    const got = await fetch(`${base}/api/recordings/${recording.id}/audio`);
+    assert.equal(got.headers.get("content-type"), "audio/ogg");
+    assert.deepEqual(Buffer.from(await got.arrayBuffer()), bytes);
+    assert.equal((await (await fetch(`${base}/api/recordings?q=μπλουζ`)).json()).recordings.length, 1);
+    assert.equal((await fetch(`${base}/api/recordings/${recording.id}/audio`, { method: "PUT", headers: { "Content-Type": "text/plain" }, body: "x" })).status, 400);
+    await fetch(`${base}/api/recordings/${recording.id}`, { method: "DELETE" });
+    assert.equal((await fetch(`${base}/api/recordings/${recording.id}/audio`)).status, 404);
+  });
+});
+
+test("αρχείο: πολλαπλή διαγραφή, εξαγωγή και εισαγωγή μέσω API", async () => {
+  await withServer(async (base) => {
+    const j = { "Content-Type": "application/json" };
+    const { song } = await (await fetch(`${base}/api/search?q=let%20it%20be`)).json();
+    const { recording } = await (await fetch(`${base}/api/recordings`, { method: "POST", headers: j, body: JSON.stringify({ title: "Ριφ", chords: [], melody: [] }) })).json();
+    const exp = await fetch(`${base}/api/archive/export`, { method: "POST", headers: j, body: "{}" });
+    assert.equal(exp.headers.get("content-type"), "application/zip");
+    const zip = Buffer.from(await exp.arrayBuffer());
+    const del = await (await fetch(`${base}/api/archive/delete`, { method: "POST", headers: j, body: JSON.stringify({ songs: [song.id], recordings: [recording.id] }) })).json();
+    assert.deepEqual(del, { songs: 1, recordings: 1 });
+    const imp = await (await fetch(`${base}/api/archive/import`, { method: "POST", headers: { "Content-Type": "application/zip" }, body: zip })).json();
+    assert.deepEqual(imp, { songs: 1, recordings: 1, audio: 0 });
+  });
+});

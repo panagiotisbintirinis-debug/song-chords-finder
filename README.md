@@ -51,6 +51,8 @@ npm test
 | Στίχοι | `public/listen.js` | Η Web Speech API του browser. |
 | Μικρό παράθυρο | `public/widget.js` | Document Picture-in-Picture (Chrome / Edge). Αλλιώς ανοίγει μικρό αναδυόμενο παράθυρο. |
 | Ηχογράφηση | `public/recorder.js`, `public/transcribe-core.js`, `public/transcribe-worker.js` | AudioWorklet για τη λήψη. Η ανάλυση τρέχει σε Web Worker (τέμπο, συγχορδίες, μελωδία) και η ταμπλατούρα βγαίνει από τη musictheoryjs. |
+| Φωνή | `public/voice-core.js` | Έκταση φωνής και πρόταση μεταφοράς (δοκιμάζει και μια οκτάβα πάνω/κάτω). |
+| Αρχείο | `src/archive.js` | Εξαγωγή / εισαγωγή .zip με fflate. Ο ήχος μένει στο `data/audio/`. |
 | Αναγνώριση | `src/finder.js` (`identify`), `/api/identify` | Λέξεις + συγχορδίες + τέμπο → Claude με web search → τίτλος και καλλιτέχνης. |
 | Διακομιστής | `src/server.js` | Express: η σελίδα και τα `/api/*`. |
 

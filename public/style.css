@@ -44,3 +44,11 @@ a { color:var(--accent); }
 pre.section { font:14px/1.4 ui-monospace, monospace; overflow:auto; white-space:pre; }
 #rec-title { font:inherit; font-size:1.3rem; width:100%; }
 a.chip { text-decoration:none; }
+.voice { margin:.3rem 0 .8rem; }
+.voice.ok { color:#7fd6a8; }
+button:disabled { opacity:.5; cursor:not-allowed; }
+.archive table { width:100%; border-collapse:collapse; }
+.archive td { padding:.35rem .4rem; border-bottom:1px solid #2a2a2a; }
+.archive td:first-child { width:2rem; }
+.danger { color:#ff8a7a; }
+label.button { cursor:pointer; padding:.45rem .8rem; border:1px solid #444; border-radius:8px; }

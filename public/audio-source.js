@@ -1,5 +1,5 @@
 // Πηγές ήχου: το μικρόφωνο ή ο ήχος μιας καρτέλας του browser (YouTube, Spotify Web Player).
-// Ο ήχος μόνο αναλύεται εκείνη τη στιγμή· δεν αποθηκεύεται πουθενά.
+// Η ακρόαση τραγουδιού (μικρόφωνο ή καρτέλα) μόνο αναλύεται εκείνη τη στιγμή· αποθηκεύεται μόνο ο ήχος των δικών σου ηχογραφήσεων.
 
 const RAW_AUDIO = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
 
